@@ -1,0 +1,16 @@
+# Các thư mục dependencies nặng, tự động sinh ra khi chạy npm install
+node_modules/
+
+# Thư mục build / phân phối sản phẩm
+dist/
+build/
+
+# Các file cấu hình môi trường / mật khẩu cá nhân (Bảo mật tuyệt đối)
+.env
+.env.local
+
+# File hệ thống và log của Node / Vite
+.DS_Store
+*.log
+npm-debug.log*
+.vite/
