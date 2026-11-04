@@ -1,0 +1,45 @@
+# YÊU CẦU NÂNG CẤP VÀ PHÁT TRIỂN NÂNG CAO CHO DỰ ÁN WAYGROUND APP
+
+## 1. BỐI CẢNH DỰ ÁN (PROJECT CONTEXT)
+- **Tên dự án:** Wayground App (Ứng dụng làm bài tập & kiểm tra trực tuyến phong cách Quizizz).
+- **Công nghệ đang dùng:** ReactJS (Vite), Tailwind CSS (qua CDN/Config), XLSX (đọc/xuất Excel), canvas-confetti, Firebase Auth (hoặc Email Fallback).
+- **Cấu trúc thư mục hiện tại:**
+  - `src/components/Header.jsx`: Thanh điều hướng & Đổi Theme màu sắc/nền.
+  - `src/components/ExcelImporter.jsx`: Tải mẫu Excel & Parse câu hỏi (`.xlsx`).
+  - `src/components/StudentQuiz.jsx`: Học sinh làm bài, hiển thị đáp án đúng/sai TỨC THÌ, giải thích, tính điểm.
+  - `src/context/ThemeContext.jsx`: Quản lý State Theme (Tối, Sáng, Ocean, Sunset,...).
+  - `src/services/storage.js`: Quản lý `localStorage` (`wayground_quizzes_v2`, `wayground_results_v2`).
+  - `src/services/firebase.js`: Cấu hình Google Auth / Gmail.
+  - `src/App.jsx`: State tổng (user, quizzes, results, activeTab, currentQuiz, pinCode).
+
+- **Cấu trúc dữ liệu Câu hỏi (Question Schema) hiện tại:**
+  `{ id, type ('multiple_choice' | 'true_false' | 'short_answer'), question, options, correctAnswer, explanation }`
+
+- **Cấu trúc dữ liệu Kết quả (Result Schema) hiện tại:**
+  `{ quizId, quizTitle, studentName, studentEmail, score, totalQuestions, submittedAt, details }`
+
+---
+
+## 2. TÍNH NĂNG MỚI NÂNG CẤP Ở CẤP ĐỘ NÀY (LEVEL REQUIREMENT)
+Tôi muốn bổ sung / cải thiện tính năng sau:
+- **Tên tính năng:** [Ví dụ: Thêm bộ đếm thời gian (Timer) cho từng câu hỏi]
+- **Mô tả chi tiết cách hoạt động:** 
+  - [Mô tả 1: Giáo viên có thể chỉnh thời gian cho mỗi câu trong file Excel hoặc trên UI (VD: 30s, 60s)]
+  - [Mô tả 2: Khi hết thời gian mà học sinh chưa chọn, tự động tính là sai và chuyển đáp án/câu tiếp theo]
+  - [Mô tả 3: ...]
+
+---
+
+## 3. YÊU CẦU KỸ THUẬT VÀ QUY TẮC CODE (CODING RULES)
+1. **Chia nhỏ file:** Không dán toàn bộ code vào 1 file duy nhất. Hãy chỉ rõ file nào cần chỉnh sửa, hoặc nếu tạo component mới thì đặt ở `src/components/[TenComponentMoi].jsx`.
+2. **Không phá vỡ logic cũ:** 
+   - Giữ nguyên các định dạng `localStorage` hiện tại để không bị mất dữ liệu cũ.
+   - Đáp án vẫn phải **hiển thị đúng/sai TỨC THÌ** ngay khi học sinh trả lời.
+   - Tiếp tục dùng tailwind class chuẩn hoặc CDN.
+3. **Hướng dẫn chi tiết:**
+   - Cung cấp code hoàn chỉnh cho các file bị thay đổi (không viết tắt `// ... code cũ giữ nguyên`).
+   - Hướng dẫn các lệnh terminal (nếu cần cài thêm thư viện npm mới).
+   - Hướng dẫn các bước test sau khi viết xong code.
+
+---
+Hãy tiến hành phân tích và viết code nâng cấp cho tôi theo đúng cấu trúc trên!
