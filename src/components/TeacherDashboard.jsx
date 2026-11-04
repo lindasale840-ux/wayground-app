@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import ExcelImporter from './ExcelImporter';
 import StudentResultModal from './StudentResultModal';
 import { useTheme } from '../context/ThemeContext';
-import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye } from 'lucide-react';
+import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw } from 'lucide-react';
+import { clearAllResults } from '../services/storage'; // Nhớ import hàm vừa viết
 
 export default function TeacherDashboard({
   newTitle,
@@ -19,15 +20,26 @@ export default function TeacherDashboard({
   selectedQuizFilter,
   setSelectedQuizFilter,
   handleExportFilteredResultsToExcel,
-  onLockAgain
+  onLockAgain,
+  onRefreshResults // Prop để làm mới lại state kết quả sau khi dọn dẹp
 }) {
   const { themeStyles, accent, isDarkMode } = useTheme();
-  
-  // State quản lý kết quả học sinh đang được chọn để xem chi tiết
   const [selectedResultForDetail, setSelectedResultForDetail] = useState(null);
+
+  const handleClearOrphanResults = () => {
+    if (window.confirm("Bạn có chắc chắn muốn dọn dẹp toàn bộ các kết quả bài test cũ không? Thao tác này sẽ xóa sạch các dữ liệu lịch sử không khớp với đề hiện tại.")) {
+      if (clearAllResults()) {
+        if (onRefreshResults) onRefreshResults();
+        alert("Đã làm sạch dữ liệu kết quả cũ thành công!");
+      } else {
+        alert("Lỗi khi dọn dẹp dữ liệu!");
+      }
+    }
+  };
 
   return (
     <div className="space-y-8">
+      {/* (Giữ nguyên phần Tạo bài mới và Quản lý đề thi ở trên) */}
       <div className="grid md:grid-cols-3 gap-6">
         <div className={`md:col-span-1 p-6 rounded-2xl ${themeStyles.card} border`}>
           <h3 className="text-base font-bold mb-3 flex items-center gap-2">
@@ -116,12 +128,22 @@ export default function TeacherDashboard({
         </div>
       </div>
 
-      {/* BẢNG BÁO CÁO KẾT QUẢ */}
+      {/* BẢNG BÁO CÁO KẾT QUẢ & NÚT DỌN DẸP */}
       <div className={`p-6 rounded-2xl ${themeStyles.card} border`}>
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
-          <h3 className="text-base font-bold flex items-center gap-2">
-            <FileText className={`w-4 h-4 ${accent.text}`} /> Báo cáo điểm số chi tiết học sinh
-          </h3>
+          <div className="flex items-center gap-3">
+            <h3 className="text-base font-bold flex items-center gap-2">
+              <FileText className={`w-4 h-4 ${accent.text}`} /> Báo cáo điểm số chi tiết học sinh
+            </h3>
+            <button
+              onClick={handleClearOrphanResults}
+              className="py-1 px-2.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-500 text-[11px] font-semibold rounded-lg flex items-center gap-1 transition"
+              title="Xóa sạch toàn bộ kết quả bài test cũ"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Dọn dẹp kết quả cũ</span>
+            </button>
+          </div>
           
           <div className="flex items-center gap-3 w-full md:w-auto">
             <select
@@ -190,12 +212,11 @@ export default function TeacherDashboard({
         </div>
 
         <div className="mt-4 pt-4 border-t border-slate-700/30 text-[11px] opacity-70 flex items-center justify-between">
-          <span>🔒 Bấm vào nút Xem để kiểm tra chi tiết từng đáp án của học sinh</span>
+          <span>🔒 Dữ liệu được đồng bộ và làm sạch tự động khi xóa đề thi</span>
           <button onClick={onLockAgain} className="text-rose-500 hover:underline">Khóa lại</button>
         </div>
       </div>
 
-      {/* Hiển thị Modal chi tiết bài làm nếu được chọn */}
       <StudentResultModal 
         result={selectedResultForDetail} 
         onClose={() => setSelectedResultForDetail(null)} 

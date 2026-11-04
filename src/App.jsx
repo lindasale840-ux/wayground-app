@@ -249,6 +249,7 @@ function MainApp() {
                   setSelectedQuizFilter={setSelectedQuizFilter}
                   handleExportFilteredResultsToExcel={handleExportFilteredResultsToExcel}
                   onLockAgain={() => setUnlockedTeacher(false)}
+                  onRefreshResults={() => setResults(getStoredResults())} // Truyền callback làm mới
                 />
               )
             ) : (

@@ -73,3 +73,14 @@ export const saveResult = (resultObj) => {
     console.error("Lỗi lưu kết quả:", error);
   }
 };
+
+// Thêm hàm xóa sạch toàn bộ kết quả thi cũ (dữ liệu mồ côi)
+export const clearAllResults = () => {
+  try {
+    localStorage.removeItem(RESULT_KEY);
+    return true;
+  } catch (error) {
+    console.error("Lỗi xóa kết quả:", error);
+    return false;
+  }
+};
