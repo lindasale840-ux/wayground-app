@@ -9,37 +9,53 @@ export default function ExcelImporter({ onQuestionsLoaded }) {
   const handleDownloadTemplate = () => {
     const templateData = [
       {
-        "CauHoi": "Thủ đô của Việt Nam là gì?",
-        "LuaChonA": "Hồ Chí Minh",
-        "LuaChonB": "Hà Nội",
-        "LuaChonC": "Đà Nẵng",
-        "LuaChonD": "Hải Phòng",
-        "DapAnDung": "Hà Nội",
-        "GiaiThich": "Hà Nội là thủ đô nước CHXHCN Việt Nam.",
+        "CauHoi": "Nghe đoạn hội thoại sau và chọn đáp án đúng:",
+        "LuaChonA": "Xin chào",
+        "LuaChonB": "Tạm biệt",
+        "LuaChonC": "Cảm ơn",
+        "LuaChonD": "Xin lỗi",
+        "DapAnDung": "Xin chào",
+        "GiaiThich": "Nǐ hǎo nghĩa là xin chào.",
         "ThoiGianGiay": 30,
-        "LoaiCauHoi": "multiple_choice",
+        "LoaiCauHoi": "Trắc nghiệm",
         "DiemSo": 1,
-        "LinkAnh": ""
+        "LinkAnh": "",
+        "LinkAudio": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"
       },
       {
-        "CauHoi": "Đâu là các thành phố trực thuộc trung ương? (Chọn nhiều)",
-        "LuaChonA": "Hà Nội",
-        "LuaChonB": "Ninh Bình",
-        "LuaChonC": "Hải Phòng",
-        "LuaChonD": "Nam Định",
-        "DapAnDung": "Hà Nội, Hải Phòng",
-        "GiaiThich": "Hà Nội và Hải Phòng là TP trực thuộc TW.",
-        "ThoiGianGiay": 45,
-        "LoaiCauHoi": "multiple_select",
+        "CauHoi": "Hãy đọc phát âm chính xác từ sau: 你好 (Nǐ hǎo)",
+        "LuaChonA": "",
+        "LuaChonB": "",
+        "LuaChonC": "",
+        "LuaChonD": "",
+        "DapAnDung": "你好",
+        "GiaiThich": "Đọc chuẩn thanh điệu Nǐ hǎo.",
+        "ThoiGianGiay": 30,
+        "LoaiCauHoi": "Phát âm",
         "DiemSo": 2,
-        "LinkAnh": ""
+        "LinkAnh": "",
+        "LinkAudio": ""
+      },
+      {
+        "CauHoi": "Hoàn thành câu sau: 我 ___ 中国人 (Wǒ ___ zhōngguó rén)",
+        "LuaChonA": "",
+        "LuaChonB": "",
+        "LuaChonC": "",
+        "LuaChonD": "",
+        "DapAnDung": "是",
+        "GiaiThich": "Tôi là người Trung Quốc -> 我是中国人.",
+        "ThoiGianGiay": 40,
+        "LoaiCauHoi": "Điền từ",
+        "DiemSo": 1,
+        "LinkAnh": "",
+        "LinkAudio": ""
       }
     ];
 
     const worksheet = XLSX.utils.json_to_sheet(templateData);
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Mau_Cau_Hoi");
-    XLSX.writeFile(workbook, "Wayground_Template_Chuan.xlsx");
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Mau_Cau_Hoi_NgoaiNgu");
+    XLSX.writeFile(workbook, "Wayground_Template_NgoaiNgu.xlsx");
   };
 
   const handleFileUpload = (e) => {
@@ -55,22 +71,38 @@ export default function ExcelImporter({ onQuestionsLoaded }) {
         const ws = wb.Sheets[wsname];
         const data = XLSX.utils.sheet_to_json(ws);
 
-        const formattedQuestions = data.map((row, index) => ({
-          id: index + 1,
-          question: row.CauHoi || row.question || `Câu hỏi ${index + 1}`,
-          options: [
-            row.LuaChonA || row.optionA,
-            row.LuaChonB || row.optionB,
-            row.LuaChonC || row.optionC,
-            row.LuaChonD || row.optionD
-          ].filter(Boolean),
-          correctAnswer: row.DapAnDung || row.correctAnswer,
-          explanation: row.GiaiThich || row.explanation || "",
-          timeLimit: Number(row.ThoiGianGiay) || 30,
-          type: row.LoaiCauHoi || 'multiple_choice',
-          points: Number(row.DiemSo) || 1,
-          imageUrl: row.LinkAnh || ""
-        }));
+        const formattedQuestions = data.map((row, index) => {
+          const rawType = String(row.LoaiCauHoi || row.type || '').trim().toLowerCase();
+          let questionType = 'multiple_choice';
+
+          if (rawType.includes('nhiều') || rawType.includes('select') || rawType.includes('nhiều đáp án')) {
+            questionType = 'multiple_select';
+          } else if (rawType.includes('phát âm') || rawType.includes('nói') || rawType.includes('speaking') || rawType.includes('đọc')) {
+            questionType = 'speaking';
+          } else if (rawType.includes('điền') || rawType.includes('fill') || rawType.includes('chỗ trống')) {
+            questionType = 'fill_in_the_blank';
+          } else {
+            questionType = 'multiple_choice';
+          }
+
+          return {
+            id: index + 1,
+            question: row.CauHoi || row.question || `Câu hỏi ${index + 1}`,
+            options: [
+              row.LuaChonA || row.optionA,
+              row.LuaChonB || row.optionB,
+              row.LuaChonC || row.optionC,
+              row.LuaChonD || row.optionD
+            ].filter(Boolean),
+            correctAnswer: row.DapAnDung || row.correctAnswer,
+            explanation: row.GiaiThich || row.explanation || "",
+            timeLimit: Number(row.ThoiGianGiay) || 30,
+            type: questionType,
+            points: Number(row.DiemSo) || 1,
+            imageUrl: row.LinkAnh || "",
+            audioUrl: row.LinkAudio || ""
+          };
+        });
 
         onQuestionsLoaded(formattedQuestions);
       } catch (error) {
@@ -94,7 +126,7 @@ export default function ExcelImporter({ onQuestionsLoaded }) {
           type="button"
           onClick={handleDownloadTemplate}
           className={`py-3 px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${themeStyles.cardInner} hover:border-emerald-400`}
-          title="Tải file Excel mẫu"
+          title="Tải file mẫu ngoại ngữ"
         >
           <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
           <span>Tải file mẫu</span>

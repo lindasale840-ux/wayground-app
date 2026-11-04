@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '../context/ThemeContext';
-import { Clock, CheckCircle2, XCircle, ArrowRight } from 'lucide-react';
+import { Clock, CheckCircle2, XCircle, ArrowRight, Volume2, Mic, MicOff } from 'lucide-react';
 
-// Hàm tạo âm thanh thông báo trực tiếp bằng Web Audio API (Không cần file mp3 ngoài)
 const playSound = (type) => {
   try {
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -13,8 +12,8 @@ const playSound = (type) => {
 
     if (type === 'correct') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // Nốt D5
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.1); // Nốt A5
+      osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
+      osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.1);
       gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
       osc.start();
@@ -28,9 +27,7 @@ const playSound = (type) => {
       osc.start();
       osc.stop(audioCtx.currentTime + 0.3);
     }
-  } catch (e) {
-    // Trình duyệt chặn âm thanh tự động nếu chưa tương tác
-  }
+  } catch (e) {}
 };
 
 export default function StudentQuiz({ quiz, user, onFinish }) {
@@ -42,6 +39,13 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   const [details, setDetails] = useState([]);
   const [answerStatus, setAnswerStatus] = useState(null);
 
+  // State cho nhận diện giọng nói (Speaking)
+  const [isListening, setIsListening] = useState(false);
+  const [spokenText, setSpokenText] = useState('');
+
+  // State cho câu hỏi điền vào chỗ trống (Fill in the blank)
+  const [textAnswer, setTextAnswer] = useState('');
+
   const currentQuestion = quiz.questions[currentIndex];
   const questionTime = currentQuestion.timeLimit || 30; 
   const [timeLeft, setTimeLeft] = useState(questionTime);
@@ -51,6 +55,8 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     setSelectedAnswers([]);
     setIsAnswered(false);
     setAnswerStatus(null);
+    setSpokenText('');
+    setTextAnswer('');
   }, [currentIndex, quiz]);
 
   useEffect(() => {
@@ -80,6 +86,50 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
       maxPoints: Number(currentQuestion.points) || 1
     };
     setDetails(prev => [...prev, record]);
+  };
+
+  const handleStartListening = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("Trình duyệt của bạn không hỗ trợ tính năng nhận diện giọng nói! Vui lòng dùng Google Chrome.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'zh-CN';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      setSpokenText("Đang lắng nghe giọng đọc của bạn...");
+    };
+
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript;
+      setSpokenText(transcript);
+      setIsListening(false);
+      checkAndSubmitAnswer([transcript]);
+    };
+
+    recognition.onerror = () => {
+      setIsListening(false);
+      setSpokenText("Không nhận diện được giọng nói. Hãy thử lại!");
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognition.start();
+  };
+
+  const handleTextSubmit = () => {
+    if (!textAnswer.trim()) {
+      alert("Vui lòng nhập câu trả lời của bạn!");
+      return;
+    }
+    checkAndSubmitAnswer([textAnswer.trim()]);
   };
 
   const handleSelectOption = (option) => {
@@ -113,10 +163,18 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
       correctArr = rawCorrect.map(s => String(s).trim().toLowerCase());
     }
 
-    const userArr = answersToCheck.map(s => String(s).trim().toLowerCase());
+    const userArr = answersToCheck.map(s => s.trim().toLowerCase());
 
     if (qType === 'multiple_select') {
       isCorrect = correctArr.length === userArr.length && correctArr.every(val => userArr.includes(val));
+    } else if (qType === 'speaking') {
+      const userStr = userArr[0] || "";
+      const correctStr = correctArr[0] || "";
+      isCorrect = userStr.includes(correctStr) || correctStr.includes(userStr);
+    } else if (qType === 'fill_in_the_blank') {
+      const userStr = String(answersToCheck[0] || '').trim().toLowerCase();
+      const correctStr = String(currentQuestion.correctAnswer || '').trim().toLowerCase();
+      isCorrect = userStr === correctStr;
     } else {
       isCorrect = userArr.length === 1 && correctArr.includes(userArr[0]);
     }
@@ -161,7 +219,6 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     }
   };
 
-  // Hàm kiểm tra xem 1 option có phải là đáp án đúng không (để tô sáng trực quan)
   const isOptionCorrect = (opt) => {
     const rawCorrect = currentQuestion.correctAnswer || "";
     if (typeof rawCorrect === 'string') {
@@ -186,53 +243,111 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
         </div>
       </div>
 
-      <div className="mb-6">
-        <p className="text-base font-semibold mb-4 leading-relaxed">{currentQuestion.question}</p>
+      <div className="mb-6 space-y-4">
+        <p className="text-base font-semibold leading-relaxed">{currentQuestion.question}</p>
         
+        {currentQuestion.audioUrl && (
+          <div className={`p-4 rounded-xl border flex items-center gap-3 ${themeStyles.cardInner}`}>
+            <Volume2 className={`w-6 h-6 ${accent.text} animate-bounce`} />
+            <div className="flex-1">
+              <p className="text-xs font-semibold mb-1">Đoạn ghi âm bài nghe:</p>
+              <audio controls src={currentQuestion.audioUrl} className="w-full h-8">
+                Trình duyệt không hỗ trợ thẻ audio.
+              </audio>
+            </div>
+          </div>
+        )}
+
         {currentQuestion.imageUrl && (
-          <div className="mb-4 rounded-xl overflow-hidden border border-slate-700/50 max-h-60 flex justify-center bg-slate-900/50">
+          <div className="rounded-xl overflow-hidden border border-slate-700/50 max-h-60 flex justify-center bg-slate-900/50">
             <img src={currentQuestion.imageUrl} alt="Minh họa" className="object-contain max-h-60" />
           </div>
         )}
       </div>
 
-      {/* Danh sách các lựa chọn có tô màu trực quan Đúng/Sai */}
-      <div className="space-y-3 mb-6">
-        {currentQuestion.options && currentQuestion.options.map((opt, idx) => {
-          const isSelected = selectedAnswers.includes(opt);
-          const correct = isOptionCorrect(opt);
-
-          let buttonStyle = `${themeStyles.cardInner} hover:border-slate-500`;
-          let icon = null;
-
-          if (isAnswered) {
-            if (correct) {
-              // Đáp án đúng luôn được highlight màu xanh lá kèm dấu tích
-              buttonStyle = 'bg-emerald-500/20 border-emerald-500 text-emerald-200 font-bold';
-              icon = <CheckCircle2 className="w-5 h-5 text-emerald-400" />;
-            } else if (isSelected && !correct) {
-              // Lựa chọn của học sinh mà bị sai -> Highlight đỏ kèm dấu X
-              buttonStyle = 'bg-rose-500/20 border-rose-500 text-rose-200';
-              icon = <XCircle className="w-5 h-5 text-rose-400" />;
-            }
-          } else if (isSelected) {
-            buttonStyle = `${accent.bg} text-white border-transparent shadow-lg`;
-            icon = <CheckCircle2 className="w-5 h-5" />;
-          }
-
-          return (
+      {/* Phân loại giao diện theo từng dạng câu hỏi */}
+      {currentQuestion.type === 'speaking' ? (
+        <div className="text-center py-6 space-y-4 mb-6">
+          <div className={`p-6 rounded-2xl border ${themeStyles.cardInner} flex flex-col items-center justify-center`}>
             <button
-              key={idx}
-              onClick={() => handleSelectOption(opt)}
-              disabled={isAnswered && (currentQuestion.type !== 'multiple_select')}
-              className={`w-full p-4 rounded-xl border text-left font-medium transition flex items-center justify-between ${buttonStyle}`}
+              onClick={handleStartListening}
+              disabled={isAnswered || isListening}
+              className={`w-20 h-20 rounded-full flex items-center justify-center text-white shadow-lg transition transform active:scale-95 ${
+                isListening ? 'bg-rose-500 animate-pulse' : `${accent.bg} ${accent.hover}`
+              }`}
             >
-              <span>{opt}</span>
-              {icon}
+              {isListening ? <MicOff className="w-8 h-8" /> : <Mic className="w-8 h-8" />}
             </button>
-          );
-        })}
-      </div>
+            <p className="text-xs mt-3 font-medium opacity-80">
+              {isListening ? "Đang nghe bạn đọc... Hãy nói rõ ràng!" : "Bấm vào micro để bắt đầu đọc tiếng Trung"}
+            </p>
+            {spokenText && (
+              <div className="mt-4 p-3 rounded-xl bg-black/20 w-full text-sm">
+                <span className="opacity-70 text-xs">Hệ thống nhận diện:</span> <strong className="text-amber-400">{spokenText}</strong>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : currentQuestion.type === 'fill_in_the_blank' ? (
+        <div className="space-y-4 mb-6">
+          <div className={`p-4 rounded-xl border ${themeStyles.cardInner}`}>
+            <p className="text-xs font-semibold mb-2 opacity-80">Nhập đáp án của bạn (Chữ Hán hoặc Pinyin):</p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Ví dụ: 是 hoặc shi"
+                value={textAnswer}
+                onChange={(e) => setTextAnswer(e.target.value)}
+                disabled={isAnswered}
+                className={`w-full p-3 rounded-xl border text-base font-semibold focus:outline-none ${themeStyles.input}`}
+              />
+              {!isAnswered && (
+                <button
+                  onClick={handleTextSubmit}
+                  className={`py-3 px-6 ${accent.bg} text-white font-bold rounded-xl shadow transition whitespace-nowrap`}
+                >
+                  Nộp đáp án
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3 mb-6">
+          {currentQuestion.options && currentQuestion.options.map((opt, idx) => {
+            const isSelected = selectedAnswers.includes(opt);
+            const correct = isOptionCorrect(opt);
+
+            let buttonStyle = `${themeStyles.cardInner} hover:border-slate-500`;
+            let icon = null;
+
+            if (isAnswered) {
+              if (correct) {
+                buttonStyle = 'bg-emerald-500/20 border-emerald-500 text-emerald-200 font-bold';
+                icon = <CheckCircle2 className="w-5 h-5 text-emerald-400" />;
+              } else if (isSelected && !correct) {
+                buttonStyle = 'bg-rose-500/20 border-rose-500 text-rose-200';
+                icon = <XCircle className="w-5 h-5 text-rose-400" />;
+              }
+            } else if (isSelected) {
+              buttonStyle = `${accent.bg} text-white border-transparent shadow-lg`;
+              icon = <CheckCircle2 className="w-5 h-5" />;
+            }
+
+            return (
+              <button
+                key={idx}
+                onClick={() => handleSelectOption(opt)}
+                disabled={isAnswered && (currentQuestion.type !== 'multiple_select')}
+                className={`w-full p-4 rounded-xl border text-left font-medium transition flex items-center justify-between ${buttonStyle}`}
+              >
+                <span>{opt}</span>
+                {icon}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {currentQuestion.type === 'multiple_select' && !isAnswered && (
         <button
@@ -250,7 +365,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
         }`}>
           <div className="flex items-center gap-2 font-bold mb-1 text-sm">
             {answerStatus === 'correct' ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-            <span>{answerStatus === 'correct' ? 'Chính xác!' : 'Chưa chính xác! (Các đáp án đúng đã được tô xanh ở trên)'}</span>
+            <span>{answerStatus === 'correct' ? 'Chính xác tuyệt vời!' : 'Chưa chính xác!'}</span>
           </div>
           {currentQuestion.explanation && (
             <p className="text-xs mt-1 opacity-90">💡 <strong>Giải thích:</strong> {currentQuestion.explanation}</p>
