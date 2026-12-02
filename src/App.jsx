@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import LZString from 'lz-string';
 import Header from './components/Header';
 import StudentQuiz from './components/StudentQuiz';
 import AuthCard from './components/AuthCard';
@@ -7,7 +8,8 @@ import TeacherLock from './components/TeacherLock';
 import TeacherDashboard from './components/TeacherDashboard';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { getStoredQuizzes, saveQuiz, deleteQuizById, getStoredResults, saveResult } from './services/storage';
-import { ShieldAlert, GraduationCap, LayoutDashboard } from 'lucide-react';
+import { PRESET_QUIZZES } from './data/presetQuizzes';
+import { ShieldAlert, GraduationCap, LayoutDashboard, AlertTriangle } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 const TEACHER_EMAILS = [
@@ -17,6 +19,48 @@ const TEACHER_EMAILS = [
 const TEACHER_SECRET_PIN = "888888";
 const ACTIVE_ATTEMPT_PREFIX = "wayground_active_attempt_";
 const QUIZ_STORAGE_KEY = "wayground_quizzes_v2";
+
+const normalizePin = (rawPin) => String(rawPin || '').replace(/\D+/g, '').trim();
+
+const normalizeQuizItem = (quiz) => {
+  if (!quiz || !quiz.id) return null;
+  return {
+    ...quiz,
+    id: String(quiz.id),
+    pinCode: normalizePin(quiz.pinCode),
+    questions: Array.isArray(quiz.questions) ? quiz.questions : [],
+  };
+};
+
+// Hợp nhất đề đóng gói sẵn trong repo, đề lưu trong localStorage và đề gửi kèm qua hash
+const mergeQuizzes = (localQuizzes, presetQuizzes, sharedQuiz = null) => {
+  const byPin = new Map();
+  const withoutPin = [];
+
+  const upsertQuiz = (rawQuiz) => {
+    const item = normalizeQuizItem(rawQuiz);
+    if (!item) return;
+
+    if (item.pinCode) {
+      byPin.set(item.pinCode, item);
+    } else {
+      const idx = withoutPin.findIndex((q) => String(q.id) === item.id);
+      if (idx >= 0) {
+        withoutPin[idx] = item;
+      } else {
+        withoutPin.unshift(item);
+      }
+    }
+  };
+
+  (presetQuizzes || []).forEach(upsertQuiz);
+  (localQuizzes || []).forEach(upsertQuiz);
+  if (sharedQuiz) {
+    upsertQuiz(sharedQuiz);
+  }
+
+  return [...Array.from(byPin.values()), ...withoutPin];
+};
 
 // Xóa các key đánh dấu lượt làm dở dang trong localStorage khi xóa đề hoặc xóa kết quả
 const clearActiveAttemptKeys = ({ quizId = null, studentEmail = null } = {}) => {
@@ -44,24 +88,47 @@ const clearActiveAttemptKeys = ({ quizId = null, studentEmail = null } = {}) => 
   }
 };
 
-// Giải mã dữ liệu đề thi gắn trong hash của link (#quiz=...)
+// Giải nén dữ liệu đề thi gắn trong hash của link (#quiz=...) cho đề ngắn dự phòng
 const decodeQuizFromHash = () => {
   try {
     const hash = window.location.hash || '';
-    if (!hash.startsWith('#quiz=')) return null;
-    const encoded = hash.slice('#quiz='.length);
-    const binary = atob(decodeURIComponent(encoded));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
+    if (!hash.startsWith('#quiz=')) {
+      return { quiz: null, hasHash: false, truncatedOrCorrupt: false };
     }
-    const jsonStr = new TextDecoder().decode(bytes);
+
+    const encoded = hash.slice('#quiz='.length);
+    if (!encoded) {
+      return { quiz: null, hasHash: true, truncatedOrCorrupt: true };
+    }
+
+    let jsonStr = LZString.decompressFromEncodedURIComponent(encoded);
+
+    if (!jsonStr) {
+      const binary = atob(decodeURIComponent(encoded));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      jsonStr = new TextDecoder().decode(bytes);
+    }
+
+    if (!jsonStr) {
+      return { quiz: null, hasHash: true, truncatedOrCorrupt: true };
+    }
+
     const parsed = JSON.parse(jsonStr);
-    if (!parsed || !parsed.id || !Array.isArray(parsed.questions)) return null;
-    return parsed;
+    if (!parsed || !parsed.id || !Array.isArray(parsed.questions)) {
+      return { quiz: null, hasHash: true, truncatedOrCorrupt: true };
+    }
+
+    return {
+      quiz: normalizeQuizItem(parsed),
+      hasHash: true,
+      truncatedOrCorrupt: false,
+    };
   } catch (err) {
     console.error("Lỗi đọc dữ liệu đề từ link:", err);
-    return null;
+    return { quiz: null, hasHash: true, truncatedOrCorrupt: true };
   }
 };
 
@@ -73,6 +140,7 @@ function MainApp() {
 
   const [quizzes, setQuizzes] = useState([]);
   const [results, setResults] = useState([]);
+  const [linkImportNotice, setLinkImportNotice] = useState('');
 
   const isTeacher = user && TEACHER_EMAILS.includes(user.email.toLowerCase().trim());
 
@@ -91,38 +159,44 @@ function MainApp() {
 
   useEffect(() => {
     const loadedQuizzes = getStoredQuizzes();
-    const sharedQuiz = decodeQuizFromHash();
-    const queryPin = String(new URLSearchParams(window.location.search).get('pin') || '')
-      .replace(/\D+/g, '')
-      .slice(0, 6);
+    const { quiz: sharedQuiz, truncatedOrCorrupt } = decodeQuizFromHash();
+    const queryPin = normalizePin(new URLSearchParams(window.location.search).get('pin')).slice(0, 6);
+
+    if (queryPin) {
+      setPinCodeInput(queryPin);
+    }
+
+    const mergedQuizzes = mergeQuizzes(loadedQuizzes, PRESET_QUIZZES, sharedQuiz);
+    setQuizzes(mergedQuizzes);
 
     if (sharedQuiz) {
-      const existsIndex = loadedQuizzes.findIndex(
-        (q) => q.id === sharedQuiz.id || String(q.pinCode || '').trim() === String(sharedQuiz.pinCode || '').trim()
-      );
-      const nextQuizzes = [...loadedQuizzes];
-      if (existsIndex >= 0) {
-        nextQuizzes[existsIndex] = sharedQuiz;
-      } else {
-        nextQuizzes.unshift(sharedQuiz);
-      }
-
       try {
-        localStorage.setItem(QUIZ_STORAGE_KEY, JSON.stringify(nextQuizzes));
+        const nextLocal = mergeQuizzes(loadedQuizzes, [], sharedQuiz);
+        localStorage.setItem(QUIZ_STORAGE_KEY, JSON.stringify(nextLocal));
+        setLinkImportNotice('');
       } catch (err) {
         console.error("Lỗi lưu đề thi từ link:", err);
       }
 
-      setQuizzes(nextQuizzes);
-      const prefPin = queryPin || String(sharedQuiz.pinCode || '').replace(/\D+/g, '').slice(0, 6);
+      const prefPin = queryPin || normalizePin(sharedQuiz.pinCode);
       if (prefPin) {
         setPinCodeInput(prefPin);
       }
+
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    } else {
-      setQuizzes(loadedQuizzes);
-      if (queryPin) {
-        setPinCodeInput(queryPin);
+    } else if (truncatedOrCorrupt) {
+      const hasPinInMerged = queryPin && mergedQuizzes.some((q) => normalizePin(q.pinCode) === queryPin);
+      if (!hasPinInMerged) {
+        setLinkImportNotice(
+          "Dữ liệu đính kèm trên link/QR bị cắt bớt hoặc lỗi khi mở. Nếu đề đã nằm trong danh sách có sẵn theo mã PIN thì vẫn mở được; nếu chưa có, hãy dùng mã PIN của đề đã xuất bản."
+        );
+      }
+    } else if (queryPin) {
+      const hasPinInMerged = mergedQuizzes.some((q) => normalizePin(q.pinCode) === queryPin);
+      if (!hasPinInMerged) {
+        setLinkImportNotice(
+          `Không tìm thấy đề thi ứng với mã PIN ${queryPin} trong danh sách hiện có trên thiết bị này.`
+        );
       }
     }
 
@@ -183,7 +257,7 @@ function MainApp() {
       return;
     }
 
-    setQuizzes(getStoredQuizzes());
+    setQuizzes(mergeQuizzes(getStoredQuizzes(), PRESET_QUIZZES));
     setResults(getStoredResults());
     setNewTitle('');
     setImportedQuestions([]);
@@ -194,7 +268,7 @@ function MainApp() {
     if (window.confirm(`Bạn có chắc chắn muốn xóa bài kiểm tra "${quizTitle}" không? (Các kết quả thi liên quan cũng sẽ được xóa sạch).`)) {
       if (deleteQuizById(quizId)) {
         clearActiveAttemptKeys({ quizId });
-        setQuizzes(getStoredQuizzes());
+        setQuizzes(mergeQuizzes(getStoredQuizzes(), PRESET_QUIZZES));
         setResults(getStoredResults());
         if (selectedQuizFilter === quizId) setSelectedQuizFilter('all');
         if (currentQuiz?.id === quizId) setCurrentQuiz(null);
@@ -212,7 +286,7 @@ function MainApp() {
 
   const handleStartQuizByPin = (rawPinFromChild) => {
     const sourcePin = typeof rawPinFromChild === 'string' ? rawPinFromChild : pinCodeInput;
-    const cleanPin = String(sourcePin || '').replace(/\D+/g, '').trim();
+    const cleanPin = normalizePin(sourcePin);
 
     if (!cleanPin) {
       alert("Vui lòng nhập mã PIN gồm 6 chữ số để vào bài kiểm tra!");
@@ -220,14 +294,14 @@ function MainApp() {
     }
 
     const found = quizzes.find(
-      (q) => String(q.pinCode || '').replace(/\D+/g, '').trim() === cleanPin
+      (q) => normalizePin(q.pinCode) === cleanPin
     );
 
     if (found) {
       setPinCodeInput(cleanPin);
       setCurrentQuiz(found);
     } else {
-      alert("Mã PIN không tồn tại hoặc đã hết hạn!");
+      alert("Mã PIN không tồn tại hoặc chưa có đề trên thiết bị này!");
     }
   };
 
@@ -273,6 +347,16 @@ function MainApp() {
       }} />
 
       <main className="max-w-6xl mx-auto p-6">
+        {linkImportNotice && (
+          <div className="mb-6 p-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold text-amber-300">Lưu ý về liên kết / mã PIN</p>
+              <p>{linkImportNotice}</p>
+            </div>
+          </div>
+        )}
+
         {!user ? (
           <AuthCard
             nameInput={nameInput}

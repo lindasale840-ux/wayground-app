@@ -1,28 +1,71 @@
 import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { X, Copy, Check, Download, QrCode, AlertTriangle } from 'lucide-react';
+import LZString from 'lz-string';
+import { X, Copy, Check, Download, QrCode, AlertTriangle, FileCode } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
+import { getStoredQuizzes } from '../services/storage';
+import { PRESET_QUIZZES } from '../data/presetQuizzes';
+
+const normalizePin = (rawPin) => String(rawPin || '').replace(/\D+/g, '').trim();
+
+const buildCompactQuizPayload = (quizObj) => {
+  return {
+    id: String(quizObj.id),
+    pinCode: normalizePin(quizObj.pinCode),
+    title: quizObj.title,
+    maxAttempts: quizObj.maxAttempts ?? 1,
+    shuffleQuestions: quizObj.shuffleQuestions ?? true,
+    createdAt: quizObj.createdAt,
+    questions: Array.isArray(quizObj.questions) ? quizObj.questions : [],
+  };
+};
 
 const encodeQuizToHash = (quizObj) => {
-  const jsonStr = JSON.stringify(quizObj);
-  const bytes = new TextEncoder().encode(jsonStr);
-  let binary = '';
-  bytes.forEach((b) => {
-    binary += String.fromCharCode(b);
-  });
-  return '#quiz=' + encodeURIComponent(btoa(binary));
+  const compactQuiz = buildCompactQuizPayload(quizObj);
+  const jsonStr = JSON.stringify(compactQuiz);
+  const compressed = LZString.compressToEncodedURIComponent(jsonStr);
+  return `#quiz=${compressed}`;
+};
+
+const collectAllQuizzesForExport = (currentQuiz) => {
+  const byPin = new Map();
+  const withoutPin = [];
+
+  const addItem = (item) => {
+    if (!item || !item.id) return;
+    const clean = {
+      ...item,
+      id: String(item.id),
+      pinCode: normalizePin(item.pinCode),
+      questions: Array.isArray(item.questions) ? item.questions : [],
+    };
+    if (clean.pinCode) {
+      byPin.set(clean.pinCode, clean);
+    } else {
+      const idx = withoutPin.findIndex((q) => String(q.id) === clean.id);
+      if (idx >= 0) withoutPin[idx] = clean;
+      else withoutPin.unshift(clean);
+    }
+  };
+
+  (PRESET_QUIZZES || []).forEach(addItem);
+  (getStoredQuizzes() || []).forEach(addItem);
+  if (currentQuiz) addItem(currentQuiz);
+
+  return [...Array.from(byPin.values()), ...withoutPin];
 };
 
 export default function QuizShareQrModal({ quiz, onClose }) {
   const { themeStyles, accent } = useTheme();
   const canvasRef = useRef(null);
 
-  const [embedQuizData, setEmbedQuizData] = useState(true);
+  // Mặc định tắt gắn thẳng toàn bộ đề vào URL để QR luôn ngắn, quét mượt cho đề 20 câu dài
+  const [embedQuizData, setEmbedQuizData] = useState(false);
   const [copied, setCopied] = useState(false);
   const [qrError, setQrError] = useState('');
 
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  const pinCode = String(quiz?.pinCode || '').trim();
+  const pinCode = normalizePin(quiz?.pinCode);
 
   const shareUrl = embedQuizData && quiz
     ? `${baseUrl}?pin=${encodeURIComponent(pinCode)}${encodeQuizToHash(quiz)}`
@@ -40,12 +83,12 @@ export default function QuizShareQrModal({ quiz, onClose }) {
       {
         width: 240,
         margin: 2,
-        errorCorrectionLevel: isUrlTooLongForQr ? 'L' : 'M'
+        errorCorrectionLevel: isUrlTooLongForQr ? 'L' : 'M',
       },
       (err) => {
         if (err) {
           console.error('Lỗi tạo mã QR:', err);
-          setQrError('Liên kết hiện tại quá dài để tạo mã QR rõ nét. Hãy bỏ gắn dữ liệu đề hoặc dùng đề ngắn hơn.');
+          setQrError('Liên kết hiện tại quá dài để tạo mã QR rõ nét. Hãy tắt gắn dữ liệu đề hoặc dùng đề ngắn hơn.');
         }
       }
     );
@@ -72,9 +115,24 @@ export default function QuizShareQrModal({ quiz, onClose }) {
     link.click();
   };
 
+  const handleExportPresetFile = () => {
+    const allQuizzes = collectAllQuizzesForExport(quiz);
+    const fileContent =
+      `// Danh sách đề thi được đóng gói sẵn cho link/QR ngắn (?pin=XXXXXX)\n` +
+      `export const PRESET_QUIZZES = ${JSON.stringify(allQuizzes, null, 2)};\n`;
+
+    const blob = new Blob([fileContent], { type: 'application/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'presetQuizzes.js';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className={`max-w-md w-full p-6 rounded-2xl ${themeStyles.card} border shadow-2xl space-y-5`}>
+      <div className={`max-w-md w-full p-6 rounded-2xl ${themeStyles.card} border shadow-2xl space-y-4`}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className={`p-2.5 rounded-xl ${accent.bg} text-white`}>
@@ -98,11 +156,27 @@ export default function QuizShareQrModal({ quiz, onClose }) {
           </button>
         </div>
 
-        {/* Tùy chọn gắn dữ liệu đề vào link */}
+        <div className={`p-3 rounded-xl border text-xs space-y-2 ${themeStyles.cardInner}`}>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold">Đóng gói đề vào dự án (Khuyên dùng cho đề dài / 20 câu)</p>
+              <p className="opacity-75">Tải file presetQuizzes.js, đè vào src/data/presetQuizzes.js rồi push lên Vercel</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportPresetFile}
+              className="shrink-0 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold flex items-center gap-1 transition"
+            >
+              <FileCode className="w-3.5 h-3.5" />
+              <span>Tải presetQuizzes.js</span>
+            </button>
+          </div>
+        </div>
+
         <label className={`p-3 rounded-xl border flex items-center justify-between gap-3 text-xs cursor-pointer ${themeStyles.cardInner}`}>
           <div>
-            <p className="font-semibold">Gắn sẵn dữ liệu đề thi vào link/QR</p>
-            <p className="opacity-75">Giúp máy khác tự nhận đề; nên tắt nếu đề có nhiều ảnh/âm thanh</p>
+            <p className="font-semibold">Gắn trực tiếp dữ liệu đề vào URL (chỉ dùng cho đề ngắn)</p>
+            <p className="opacity-75">Mặc định tắt để QR luôn ngắn gọn, không bị cắt khi quét</p>
           </div>
           <input
             type="checkbox"
@@ -116,12 +190,11 @@ export default function QuizShareQrModal({ quiz, onClose }) {
           <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              Liên kết dài ({shareUrl.length} ký tự) nên mã QR sẽ dày và khó quét trên điện thoại. Nếu quét chậm, hãy tắt tùy chọn gắn dữ liệu đề hoặc rút gọn đề.
+              Liên kết dài ({shareUrl.length} ký tự) nên dễ bị cắt khi quét QR. Hãy tắt gắn dữ liệu vào URL và dùng <strong>Tải presetQuizzes.js</strong>.
             </span>
           </div>
         )}
 
-        {/* Khu vực hiển thị QR */}
         <div className={`p-4 rounded-2xl border ${themeStyles.cardInner} flex flex-col items-center justify-center`}>
           {qrError ? (
             <p className="text-xs text-rose-400 text-center py-6">{qrError}</p>
@@ -131,12 +204,16 @@ export default function QuizShareQrModal({ quiz, onClose }) {
             </div>
           )}
           <p className="text-[11px] opacity-75 mt-3 text-center">
-            Học sinh quét QR bằng camera/Zalo (hoặc mở link) và nhập mã PIN <strong>{pinCode}</strong> để vào làm bài.
+            Học sinh quét QR hoặc mở link, hệ thống tự điền mã PIN <strong>{pinCode}</strong> để vào làm bài.
           </p>
         </div>
 
-        {/* Ô liên kết & nút thao tác */}
         <div className="space-y-2">
+          <div className="flex items-center justify-between text-[11px] opacity-75 px-1">
+            <span>Độ dài liên kết: <strong>{shareUrl.length}</strong> ký tự</span>
+            <span>Chế độ: {embedQuizData ? 'Nén LZString trên URL' : 'Mã PIN ngắn gọn'}</span>
+          </div>
+
           <input
             type="text"
             readOnly
