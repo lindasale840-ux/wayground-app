@@ -7,7 +7,6 @@ import TeacherLock from './components/TeacherLock';
 import TeacherDashboard from './components/TeacherDashboard';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { getStoredQuizzes, saveQuiz, deleteQuizById, getStoredResults, saveResult } from './services/storage';
-import { loginWithGoogle } from './services/firebase';
 import { ShieldAlert, GraduationCap, LayoutDashboard } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -17,6 +16,7 @@ const TEACHER_EMAILS = [
 ];
 const TEACHER_SECRET_PIN = "888888";
 const ACTIVE_ATTEMPT_PREFIX = "wayground_active_attempt_";
+const QUIZ_STORAGE_KEY = "wayground_quizzes_v2";
 
 // Xóa các key đánh dấu lượt làm dở dang trong localStorage khi xóa đề hoặc xóa kết quả
 const clearActiveAttemptKeys = ({ quizId = null, studentEmail = null } = {}) => {
@@ -41,6 +41,27 @@ const clearActiveAttemptKeys = ({ quizId = null, studentEmail = null } = {}) => 
     keysToRemove.forEach((key) => localStorage.removeItem(key));
   } catch (err) {
     console.error("Lỗi khi xóa active attempt keys:", err);
+  }
+};
+
+// Giải mã dữ liệu đề thi gắn trong hash của link (#quiz=...)
+const decodeQuizFromHash = () => {
+  try {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#quiz=')) return null;
+    const encoded = hash.slice('#quiz='.length);
+    const binary = atob(decodeURIComponent(encoded));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const jsonStr = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed || !parsed.id || !Array.isArray(parsed.questions)) return null;
+    return parsed;
+  } catch (err) {
+    console.error("Lỗi đọc dữ liệu đề từ link:", err);
+    return null;
   }
 };
 
@@ -69,7 +90,42 @@ function MainApp() {
   const [importedQuestions, setImportedQuestions] = useState([]);
 
   useEffect(() => {
-    setQuizzes(getStoredQuizzes());
+    const loadedQuizzes = getStoredQuizzes();
+    const sharedQuiz = decodeQuizFromHash();
+    const queryPin = String(new URLSearchParams(window.location.search).get('pin') || '')
+      .replace(/\D+/g, '')
+      .slice(0, 6);
+
+    if (sharedQuiz) {
+      const existsIndex = loadedQuizzes.findIndex(
+        (q) => q.id === sharedQuiz.id || String(q.pinCode || '').trim() === String(sharedQuiz.pinCode || '').trim()
+      );
+      const nextQuizzes = [...loadedQuizzes];
+      if (existsIndex >= 0) {
+        nextQuizzes[existsIndex] = sharedQuiz;
+      } else {
+        nextQuizzes.unshift(sharedQuiz);
+      }
+
+      try {
+        localStorage.setItem(QUIZ_STORAGE_KEY, JSON.stringify(nextQuizzes));
+      } catch (err) {
+        console.error("Lỗi lưu đề thi từ link:", err);
+      }
+
+      setQuizzes(nextQuizzes);
+      const prefPin = queryPin || String(sharedQuiz.pinCode || '').replace(/\D+/g, '').slice(0, 6);
+      if (prefPin) {
+        setPinCodeInput(prefPin);
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } else {
+      setQuizzes(loadedQuizzes);
+      if (queryPin) {
+        setPinCodeInput(queryPin);
+      }
+    }
+
     setResults(getStoredResults());
   }, []);
 
@@ -154,9 +210,21 @@ function MainApp() {
     setResults(getStoredResults());
   };
 
-  const handleStartQuizByPin = () => {
-    const found = quizzes.find(q => q.pinCode === pinCodeInput.trim());
+  const handleStartQuizByPin = (rawPinFromChild) => {
+    const sourcePin = typeof rawPinFromChild === 'string' ? rawPinFromChild : pinCodeInput;
+    const cleanPin = String(sourcePin || '').replace(/\D+/g, '').trim();
+
+    if (!cleanPin) {
+      alert("Vui lòng nhập mã PIN gồm 6 chữ số để vào bài kiểm tra!");
+      return;
+    }
+
+    const found = quizzes.find(
+      (q) => String(q.pinCode || '').replace(/\D+/g, '').trim() === cleanPin
+    );
+
     if (found) {
+      setPinCodeInput(cleanPin);
       setCurrentQuiz(found);
     } else {
       alert("Mã PIN không tồn tại hoặc đã hết hạn!");
@@ -225,10 +293,7 @@ function MainApp() {
               saveResult(res);
               setResults(getStoredResults());
               setCurrentQuiz(null);
-              const note = res.autoSubmittedByReload
-                ? " (Hệ thống tự động nộp bài do trang được tải lại)"
-                : "";
-              alert(`Hoàn thành bài thi${note}! Điểm của bạn: ${res.score}/${res.maxScore || res.totalQuestions}`);
+              alert(`Hoàn thành bài thi! Điểm của bạn: ${res.score}/${res.maxScore || res.totalQuestions}`);
             }}
           />
         ) : (
@@ -258,12 +323,14 @@ function MainApp() {
             {isTeacher ? (
               <div className="flex gap-4 mb-8">
                 <button
+                  type="button"
                   onClick={() => setActiveTab('teacher')}
                   className={`flex-1 py-3 font-bold rounded-xl border transition ${activeTab === 'teacher' ? `${accent.bg} text-white border-transparent shadow-lg` : `${themeStyles.cardInner}`}`}
                 >
                   Quản Lý Đề Thi & Báo Cáo
                 </button>
                 <button
+                  type="button"
                   onClick={() => setActiveTab('student')}
                   className={`flex-1 py-3 font-bold rounded-xl border transition ${activeTab === 'student' ? `${accent.bg} text-white border-transparent shadow-lg` : `${themeStyles.cardInner}`}`}
                 >

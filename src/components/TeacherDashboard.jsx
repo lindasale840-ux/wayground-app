@@ -1,9 +1,23 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import QRCode from 'qrcode';
 import ExcelImporter from './ExcelImporter';
 import StudentResultModal from './StudentResultModal';
 import { useTheme } from '../context/ThemeContext';
-import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw } from 'lucide-react';
+import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw, Share2, QrCode, Copy, Check, X } from 'lucide-react';
 import { clearAllResults, deleteResultItem } from '../services/storage';
+
+// Ngưỡng độ dài link dễ bị trình duyệt / ứng dụng chat cắt bớt -> tự chuyển sang chế độ QR code
+const LONG_URL_THRESHOLD = 1500;
+
+const encodeQuizToHash = (quizObj) => {
+  const jsonStr = JSON.stringify(quizObj);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let binary = '';
+  bytes.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return '#quiz=' + encodeURIComponent(btoa(binary));
+};
 
 export default function TeacherDashboard({
   newTitle,
@@ -25,6 +39,72 @@ export default function TeacherDashboard({
 }) {
   const { themeStyles, accent, isDarkMode } = useTheme();
   const [selectedResultForDetail, setSelectedResultForDetail] = useState(null);
+  const [shareQuizTarget, setShareQuizTarget] = useState(null);
+  const [forceQrMode, setForceQrMode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [qrRenderError, setQrRenderError] = useState('');
+  const qrCanvasRef = useRef(null);
+
+  const baseUrl = `${window.location.origin}${window.location.pathname}`;
+  const sharePin = String(shareQuizTarget?.pinCode || '').trim();
+  const fullShareUrl = shareQuizTarget
+    ? `${baseUrl}?pin=${encodeURIComponent(sharePin)}${encodeQuizToHash(shareQuizTarget)}`
+    : '';
+  const shortPinUrl = shareQuizTarget
+    ? `${baseUrl}?pin=${encodeURIComponent(sharePin)}`
+    : '';
+
+  const isLinkTooLong = fullShareUrl.length > LONG_URL_THRESHOLD;
+  const shouldShowQr = Boolean(shareQuizTarget) && (isLinkTooLong || forceQrMode);
+  const qrTargetValue = fullShareUrl.length <= 2400 ? fullShareUrl : shortPinUrl;
+
+  useEffect(() => {
+    if (!shouldShowQr || !qrCanvasRef.current || !qrTargetValue) return;
+    setQrRenderError('');
+
+    QRCode.toCanvas(
+      qrCanvasRef.current,
+      qrTargetValue,
+      {
+        width: 220,
+        margin: 2,
+        errorCorrectionLevel: qrTargetValue.length > 1200 ? 'L' : 'M'
+      },
+      (err) => {
+        if (err) {
+          console.error('Lỗi tạo QR code:', err);
+          setQrRenderError('Link dài vượt giới hạn QR. Hãy dùng link ngắn kèm mã PIN hoặc tách đề ngắn hơn.');
+        }
+      }
+    );
+  }, [shouldShowQr, qrTargetValue]);
+
+  const handleOpenShareModal = (quizItem) => {
+    setShareQuizTarget(quizItem);
+    setForceQrMode(false);
+    setCopiedLink(false);
+    setQrRenderError('');
+  };
+
+  const handleCopyShareLink = async () => {
+    if (!fullShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(fullShareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      alert('Không sao chép tự động được, vui lòng copy thủ công đường link.');
+    }
+  };
+
+  const handleDownloadQrImage = () => {
+    if (!qrCanvasRef.current || !shareQuizTarget) return;
+    const url = qrCanvasRef.current.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `QR_${(shareQuizTarget.title || 'BaiThi').replace(/\s+/g, '_')}_${sharePin}.png`;
+    a.click();
+  };
 
   const handleClearOrphanResults = () => {
     const targetQuizId = selectedQuizFilter === 'all' ? null : selectedQuizFilter;
@@ -45,24 +125,24 @@ export default function TeacherDashboard({
   };
 
   const handleDeleteSingleResult = (targetResult, indexInFiltered) => {
-  const label = `${targetResult.studentName || 'Học sinh'} - ${targetResult.quizTitle || 'Bài kiểm tra'}`;
-  if (!window.confirm(`Xóa kết quả của "${label}" và mở lại lượt làm bài cho học sinh này?`)) {
-    return;
-  }
-
-  if (deleteResultItem(targetResult)) {
-    if (onRefreshResults) {
-      onRefreshResults({
-        quizId: targetResult.quizId,
-        studentEmail: targetResult.studentEmail,
-        deletedIndex: indexInFiltered
-      });
+    const label = `${targetResult.studentName || 'Học sinh'} - ${targetResult.quizTitle || 'Bài kiểm tra'}`;
+    if (!window.confirm(`Xóa kết quả của "${label}" và mở lại lượt làm bài cho học sinh này?`)) {
+      return;
     }
-    alert("Đã xóa kết quả và mở lại lượt làm bài!");
-  } else {
-    alert("Lỗi khi xóa kết quả!");
-  }
-};
+
+    if (deleteResultItem(targetResult)) {
+      if (onRefreshResults) {
+        onRefreshResults({
+          quizId: targetResult.quizId,
+          studentEmail: targetResult.studentEmail,
+          deletedIndex: indexInFiltered
+        });
+      }
+      alert("Đã xóa kết quả và mở lại lượt làm bài!");
+    } else {
+      alert("Lỗi khi xóa kết quả!");
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -137,14 +217,24 @@ export default function TeacherDashboard({
                         <td className="py-2.5 px-3">{q.questions.length} câu</td>
                         <td className="py-2.5 px-3 opacity-80"><Calendar className="w-3 h-3 inline mr-1" />{q.createdAt}</td>
                         <td className="py-2.5 px-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteQuiz(q.id, q.title)}
-                            className="p-1.5 bg-rose-500/20 hover:bg-rose-500/40 text-rose-500 rounded-lg transition"
-                            title="Xóa bài kiểm tra này"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenShareModal(q)}
+                              className="p-1.5 bg-sky-500/20 hover:bg-sky-500/40 text-sky-400 rounded-lg transition"
+                              title="Lấy link hoặc mã QR bài thi"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteQuiz(q.id, q.title)}
+                              className="p-1.5 bg-rose-500/20 hover:bg-rose-500/40 text-rose-500 rounded-lg transition"
+                              title="Xóa bài kiểm tra này"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -257,6 +347,93 @@ export default function TeacherDashboard({
           <button type="button" onClick={onLockAgain} className="text-rose-500 hover:underline">Khóa lại</button>
         </div>
       </div>
+
+      {/* MODAL CHIA SẺ LINK (MẶC ĐỊNH) & TỰ CHUYỂN QR KHI LINK DÀI */}
+      {shareQuizTarget && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`max-w-md w-full p-6 rounded-2xl ${themeStyles.card} border shadow-2xl space-y-4`}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold">Chia sẻ bài kiểm tra</h3>
+                <p className={`text-xs ${themeStyles.subText}`}>
+                  {shareQuizTarget.title} • PIN: <strong className="text-amber-400 font-mono">{sharePin}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareQuizTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-500/20 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {isLinkTooLong ? (
+              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs">
+                Link hiện tại dài ({fullShareUrl.length} ký tự) nên dễ bị trình duyệt cắt bớt. Hệ thống đã chuyển sang <strong>QR code</strong> để quét thuận tiện hơn.
+              </div>
+            ) : (
+              <div className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${themeStyles.cardInner}`}>
+                <span>Đang dùng chế độ <strong>gửi link trực tiếp</strong> ({fullShareUrl.length} ký tự).</span>
+                <button
+                  type="button"
+                  onClick={() => setForceQrMode((prev) => !prev)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-700/60 hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>{forceQrMode ? 'Ẩn QR' : 'Hiện QR'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Link gửi bình thường */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold opacity-80">Link bài kiểm tra:</label>
+              <input
+                type="text"
+                readOnly
+                value={fullShareUrl}
+                onFocus={(e) => e.target.select()}
+                className={`w-full p-2.5 rounded-xl border text-xs font-mono focus:outline-none ${themeStyles.input}`}
+              />
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white ${accent.bg} ${accent.hover} flex items-center justify-center gap-1.5 transition`}
+              >
+                {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedLink ? 'Đã sao chép link' : 'Sao chép link gửi học sinh'}</span>
+              </button>
+            </div>
+
+            {/* Chỉ hiển thị QR khi link quá dài hoặc giáo viên chủ động bấm Hiện QR */}
+            {shouldShowQr && (
+              <div className={`p-4 rounded-2xl border ${themeStyles.cardInner} flex flex-col items-center space-y-2.5`}>
+                {qrRenderError ? (
+                  <p className="text-xs text-rose-400 text-center py-4">{qrRenderError}</p>
+                ) : (
+                  <div className="bg-white p-2.5 rounded-xl shadow">
+                    <canvas ref={qrCanvasRef} />
+                  </div>
+                )}
+                <p className="text-[11px] opacity-75 text-center">
+                  Quét mã QR để mở trang và nhập mã PIN <strong>{sharePin}</strong>.
+                </p>
+                {!qrRenderError && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadQrImage}
+                    className="py-2 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải ảnh QR</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <StudentResultModal
         result={selectedResultForDetail}
