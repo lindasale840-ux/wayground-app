@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useTheme } from '../context/ThemeContext';
-import { Clock, CheckCircle2, XCircle, ArrowRight, Volume2, Mic, MicOff } from 'lucide-react';
+import { Clock, CheckCircle2, XCircle, ArrowRight, Volume2, Mic, MicOff, Lock, ArrowLeft, RotateCcw } from 'lucide-react';
 
 const PINYIN_TONES = [
   'ā', 'á', 'ǎ', 'à',
@@ -10,6 +10,24 @@ const PINYIN_TONES = [
   'ū', 'ú', 'ǔ', 'ù',
   'ü', 'ǖ', 'ǘ', 'ǚ', 'ǜ'
 ];
+
+const shuffleArray = (arr = []) => {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+};
+
+const buildShuffledQuestions = (questions = [], shouldShuffle = true) => {
+  const normalized = questions.map((q, idx) => ({
+    ...q,
+    _originalIndex: idx,
+    options: Array.isArray(q.options) && shouldShuffle ? shuffleArray(q.options) : q.options
+  }));
+  return shouldShuffle ? shuffleArray(normalized) : normalized;
+};
 
 const playSound = (type) => {
   try {
@@ -39,8 +57,31 @@ const playSound = (type) => {
   } catch (e) {}
 };
 
-export default function StudentQuiz({ quiz, user, onFinish }) {
+export default function StudentQuiz({
+  quiz,
+  user,
+  onFinish,
+  onExit,
+  previousAttemptsCount = 0,
+  maxAttempts = 1,
+  shuffleQuestions = true
+}) {
   const { themeStyles, accent } = useTheme();
+
+  const studentKeyPart = encodeURIComponent(user?.email || user?.name || 'guest');
+  const attemptStorageKey = `wayground_active_attempt_${studentKeyPart}_${quiz.id}`;
+  const allowedAttempts = Number(quiz.maxAttempts ?? maxAttempts) || 1;
+
+  const [isAttemptLocked, setIsAttemptLocked] = useState(
+    () => previousAttemptsCount >= allowedAttempts
+  );
+  const [restoredNotice, setRestoredNotice] = useState(false);
+
+  // Xáo trộn câu hỏi & đáp án một lần cho lượt làm bài hiện tại
+  const preparedQuestions = useMemo(() => {
+    return buildShuffledQuestions(quiz.questions || [], shuffleQuestions);
+  }, [quiz.id, shuffleQuestions]);
+
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState([]);
   const [isAnswered, setIsAnswered] = useState(false);
@@ -59,11 +100,107 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   // State cho nút nghe đọc tiếng Trung (Text-to-Speech)
   const [isSpeaking, setIsSpeaking] = useState(false);
 
-  const currentQuestion = quiz.questions[currentIndex];
-  const questionTime = currentQuestion.timeLimit || 30;
-  const [timeLeft, setTimeLeft] = useState(questionTime);
+  const isSubmittedRef = useRef(false);
+  const isRestoringRef = useRef(false);
+  const hasInitializedRef = useRef(false);
+  const detailsRef = useRef([]);
+  const scoreRef = useRef(0);
+  const indexRef = useRef(0);
 
   useEffect(() => {
+    detailsRef.current = details;
+  }, [details]);
+
+  useEffect(() => {
+    scoreRef.current = totalEarnedScore;
+  }, [totalEarnedScore]);
+
+  useEffect(() => {
+    indexRef.current = currentIndex;
+  }, [currentIndex]);
+
+  const currentQuestion = preparedQuestions[currentIndex] || preparedQuestions[0];
+  const questionTime = currentQuestion?.timeLimit || 30;
+  const [timeLeft, setTimeLeft] = useState(questionTime);
+
+  // Khởi tạo hoặc khôi phục lại bài làm dở dang nếu vừa tải lại trang
+  useEffect(() => {
+    if (previousAttemptsCount >= allowedAttempts) {
+      setIsAttemptLocked(true);
+      hasInitializedRef.current = true;
+      return;
+    }
+
+    let existingActive = null;
+    try {
+      const raw = localStorage.getItem(attemptStorageKey);
+      if (raw) existingActive = JSON.parse(raw);
+    } catch {
+      existingActive = null;
+    }
+
+    if (existingActive && !isSubmittedRef.current) {
+      const maxIdx = Math.max(0, (preparedQuestions.length || 1) - 1);
+      const savedIndex = Math.min(Math.max(Number(existingActive.currentIndex) || 0, 0), maxIdx);
+      const savedDetails = Array.isArray(existingActive.details) ? existingActive.details : [];
+      const savedScore = Number(existingActive.score) || 0;
+
+      isRestoringRef.current = true;
+      setCurrentIndex(savedIndex);
+      setDetails(savedDetails);
+      setTotalEarnedScore(savedScore);
+      setRestoredNotice(true);
+      hasInitializedRef.current = true;
+      return;
+    }
+
+    try {
+      localStorage.setItem(
+        attemptStorageKey,
+        JSON.stringify({
+          startedAt: Date.now(),
+          currentIndex: 0,
+          score: 0,
+          details: []
+        })
+      );
+    } catch {}
+
+    hasInitializedRef.current = true;
+  }, [attemptStorageKey, allowedAttempts, previousAttemptsCount, preparedQuestions.length]);
+
+  // Lưu nháp tiến độ theo từng câu/điểm để khôi phục khi mạng yếu hoặc reload
+  useEffect(() => {
+    if (!hasInitializedRef.current || isAttemptLocked || isSubmittedRef.current) return;
+    try {
+      localStorage.setItem(
+        attemptStorageKey,
+        JSON.stringify({
+          startedAt: Date.now(),
+          currentIndex: indexRef.current,
+          score: scoreRef.current,
+          details: detailsRef.current
+        })
+      );
+    } catch {}
+  }, [details, totalEarnedScore, currentIndex, isAttemptLocked, attemptStorageKey]);
+
+  // Cảnh báo nhẹ khi rời trang/tải lại khi đang làm dở
+  useEffect(() => {
+    if (isAttemptLocked) return;
+
+    const handleBeforeUnload = (e) => {
+      if (isSubmittedRef.current) return;
+      e.preventDefault();
+      e.returnValue = 'Tiến độ của bạn sẽ được lưu lại để tiếp tục làm bài.';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isAttemptLocked]);
+
+  useEffect(() => {
+    if (!currentQuestion) return;
     setTimeLeft(currentQuestion.timeLimit || 30);
     setSelectedAnswers([]);
     setIsAnswered(false);
@@ -72,10 +209,14 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     setTextAnswer('');
     setIsSpeaking(false);
 
+    if (isRestoringRef.current) {
+      isRestoringRef.current = false;
+    }
+
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
-  }, [currentIndex, quiz]);
+  }, [currentIndex, quiz.id]);
 
   useEffect(() => {
     return () => {
@@ -86,7 +227,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   }, []);
 
   useEffect(() => {
-    if (isAnswered) return;
+    if (isAttemptLocked || isAnswered) return;
     if (timeLeft <= 0) {
       handleTimeOut();
       return;
@@ -95,7 +236,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
       setTimeLeft((prev) => prev - 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [timeLeft, isAnswered]);
+  }, [timeLeft, isAnswered, isAttemptLocked]);
 
   const handleSpeakChinese = (rawText) => {
     if (!('speechSynthesis' in window)) {
@@ -120,7 +261,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   };
 
   const handleTimeOut = () => {
-    if (isAnswered) return;
+    if (isAnswered || !currentQuestion) return;
     setIsAnswered(true);
     setAnswerStatus('incorrect');
     playSound('incorrect');
@@ -209,7 +350,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
 
   const handleSelectOption = (option) => {
     if (isAnswered) return;
-    const qType = currentQuestion.type || 'multiple_choice';
+    const qType = currentQuestion?.type || 'multiple_choice';
 
     if (qType === 'multiple_select') {
       if (selectedAnswers.includes(option)) {
@@ -224,7 +365,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   };
 
   const checkAndSubmitAnswer = (answersToCheck) => {
-    if (isAnswered) return;
+    if (isAnswered || !currentQuestion) return;
     setIsAnswered(true);
 
     const qType = currentQuestion.type || 'multiple_choice';
@@ -274,19 +415,25 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   };
 
   const handleNextQuestion = () => {
-    const totalMax = quiz.questions.reduce((sum, q) => sum + (Number(q.points) || 1), 0);
+    const totalMax = preparedQuestions.reduce((sum, q) => sum + (Number(q.points) || 1), 0);
 
-    if (currentIndex + 1 < quiz.questions.length) {
+    if (currentIndex + 1 < preparedQuestions.length) {
       setCurrentIndex(prev => prev + 1);
     } else {
+      isSubmittedRef.current = true;
+      setIsAttemptLocked(true);
+      try {
+        localStorage.removeItem(attemptStorageKey);
+      } catch {}
+
       const finalResult = {
         quizId: quiz.id,
         quizTitle: quiz.title,
-        studentName: user.name,
-        studentEmail: user.email,
+        studentName: user?.name,
+        studentEmail: user?.email,
         score: totalEarnedScore,
         maxScore: totalMax,
-        totalQuestions: quiz.questions.length,
+        totalQuestions: preparedQuestions.length,
         submittedAt: new Date().toLocaleString('vi-VN'),
         details
       };
@@ -295,6 +442,8 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   };
 
   useEffect(() => {
+    if (isAttemptLocked || !currentQuestion) return;
+
     const handleKeyDown = (e) => {
       const activeTag = document.activeElement?.tagName?.toLowerCase();
       const isTypingInInput = activeTag === 'input' || activeTag === 'textarea';
@@ -331,7 +480,34 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAnswered, currentIndex, currentQuestion, selectedAnswers, textAnswer]);
+  }, [isAttemptLocked, isAnswered, currentIndex, currentQuestion, selectedAnswers, textAnswer]);
+
+  if (isAttemptLocked) {
+    return (
+      <div className={`max-w-xl mx-auto p-8 rounded-2xl ${themeStyles.card} border shadow-2xl text-center space-y-4`}>
+        <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
+          <Lock className="w-7 h-7" />
+        </div>
+        <h2 className="text-xl font-bold">Đã hoàn thành số lượt làm bài cho phép</h2>
+        <p className="text-sm opacity-80 leading-relaxed">
+          Bài kiểm tra <strong>{quiz.title}</strong> giới hạn tối đa <strong>{allowedAttempts}</strong> lượt làm.
+          Nếu cần làm lại, hãy báo giáo viên mở lại lượt làm bài cho bạn.
+        </p>
+        {onExit && (
+          <button
+            type="button"
+            onClick={onExit}
+            className={`py-3 px-6 rounded-xl font-bold text-white bg-gradient-to-r ${accent.gradient} inline-flex items-center gap-2 shadow-lg transition`}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Quay lại danh sách bài kiểm tra</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (!currentQuestion) return null;
 
   const isOptionCorrect = (opt) => {
     const rawCorrect = currentQuestion.correctAnswer || "";
@@ -342,14 +518,30 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   };
 
   const textForSpeech = currentQuestion.ttsText || currentQuestion.question;
-  const progressPercent = Math.round(((currentIndex + (isAnswered ? 1 : 0)) / quiz.questions.length) * 100);
+  const progressPercent = Math.round(((currentIndex + (isAnswered ? 1 : 0)) / preparedQuestions.length) * 100);
 
   return (
     <div className={`max-w-2xl mx-auto p-8 rounded-2xl ${themeStyles.card} border shadow-2xl transition-all duration-300`}>
+      {restoredNotice && (
+        <div className="mb-4 p-3 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-300 text-xs flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 font-medium">
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            Đã khôi phục tiến độ bài làm từ câu {currentIndex + 1} (điểm tạm tính: {totalEarnedScore}).
+          </span>
+          <button
+            type="button"
+            onClick={() => setRestoredNotice(false)}
+            className="underline font-semibold shrink-0"
+          >
+            Ẩn
+          </button>
+        </div>
+      )}
+
       <div className="flex justify-between items-center mb-4 pb-4 border-b border-slate-700/30">
         <div>
           <span className={`text-xs font-bold px-3 py-1 rounded-full bg-slate-800/50 ${accent.text} border border-slate-700/50`}>
-            Câu {currentIndex + 1} / {quiz.questions.length} • ({Number(currentQuestion.points) || 1} điểm)
+            Câu {currentIndex + 1} / {preparedQuestions.length} • ({Number(currentQuestion.points) || 1} điểm)
           </span>
           <h2 className="text-lg font-bold mt-2">{quiz.title}</h2>
         </div>
@@ -573,7 +765,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
           onClick={handleNextQuestion}
           className={`w-full py-3.5 bg-gradient-to-r ${accent.gradient} text-white font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition transform active:scale-95`}
         >
-          <span>{currentIndex + 1 < quiz.questions.length ? 'Câu tiếp theo' : 'Xem kết quả tổng kết'}</span>
+          <span>{currentIndex + 1 < preparedQuestions.length ? 'Câu tiếp theo' : 'Xem kết quả tổng kết'}</span>
           <ArrowRight className="w-5 h-5" />
         </button>
       )}

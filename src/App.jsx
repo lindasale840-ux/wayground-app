@@ -16,25 +16,52 @@ const TEACHER_EMAILS = [
   "thaoxinh@gmail.com"
 ];
 const TEACHER_SECRET_PIN = "888888";
+const ACTIVE_ATTEMPT_PREFIX = "wayground_active_attempt_";
+
+// Xóa các key đánh dấu lượt làm dở dang trong localStorage khi xóa đề hoặc xóa kết quả
+const clearActiveAttemptKeys = ({ quizId = null, studentEmail = null } = {}) => {
+  try {
+    const encodedStudent = studentEmail ? encodeURIComponent(studentEmail.toLowerCase().trim()) : null;
+    const keysToRemove = [];
+
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(ACTIVE_ATTEMPT_PREFIX)) continue;
+
+      const matchQuiz = quizId ? key.endsWith(`_${quizId}`) : true;
+      const matchStudent = encodedStudent
+        ? key.toLowerCase().includes(`_${encodedStudent}_`)
+        : true;
+
+      if (matchQuiz && matchStudent) {
+        keysToRemove.push(key);
+      }
+    }
+
+    keysToRemove.forEach((key) => localStorage.removeItem(key));
+  } catch (err) {
+    console.error("Lỗi khi xóa active attempt keys:", err);
+  }
+};
 
 function MainApp() {
   const { themeStyles, accent } = useTheme();
   const [user, setUser] = useState(null);
   const [gmailInput, setGmailInput] = useState('');
   const [nameInput, setNameInput] = useState('');
-  
+
   const [quizzes, setQuizzes] = useState([]);
   const [results, setResults] = useState([]);
-  
+
   const isTeacher = user && TEACHER_EMAILS.includes(user.email.toLowerCase().trim());
 
   const [unlockedTeacher, setUnlockedTeacher] = useState(false);
   const [teacherPinInput, setTeacherPinInput] = useState('');
 
-  const [activeTab, setActiveTab] = useState('student'); 
+  const [activeTab, setActiveTab] = useState('student');
   const [currentQuiz, setCurrentQuiz] = useState(null);
   const [pinCodeInput, setPinCodeInput] = useState('');
-  
+
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedQuizFilter, setSelectedQuizFilter] = useState('all');
 
@@ -48,7 +75,7 @@ function MainApp() {
 
   const handleGmailLogin = async () => {
     let loggedUser = await loginWithGoogle();
-    
+
     if (!loggedUser) {
       if (gmailInput.endsWith('@gmail.com') && nameInput.trim()) {
         loggedUser = { name: nameInput, email: gmailInput };
@@ -90,6 +117,8 @@ function MainApp() {
       pinCode: pin,
       title: newTitle.trim(),
       questions: importedQuestions,
+      maxAttempts: 1,
+      shuffleQuestions: true,
       createdAt: new Date().toLocaleDateString('vi-VN')
     };
 
@@ -109,14 +138,21 @@ function MainApp() {
   const handleDeleteQuiz = (quizId, quizTitle) => {
     if (window.confirm(`Bạn có chắc chắn muốn xóa bài kiểm tra "${quizTitle}" không? (Các kết quả thi liên quan cũng sẽ được xóa sạch).`)) {
       if (deleteQuizById(quizId)) {
+        clearActiveAttemptKeys({ quizId });
         setQuizzes(getStoredQuizzes());
         setResults(getStoredResults());
         if (selectedQuizFilter === quizId) setSelectedQuizFilter('all');
+        if (currentQuiz?.id === quizId) setCurrentQuiz(null);
         alert("Đã xóa bài kiểm tra thành công!");
       } else {
         alert("Lỗi khi xóa bài kiểm tra!");
       }
     }
+  };
+
+  const handleRefreshResults = ({ quizId = null, studentEmail = null } = {}) => {
+    clearActiveAttemptKeys({ quizId, studentEmail });
+    setResults(getStoredResults());
   };
 
   const handleStartQuizByPin = () => {
@@ -128,8 +164,16 @@ function MainApp() {
     }
   };
 
-  const filteredResults = selectedQuizFilter === 'all' 
-    ? results 
+  const previousAttemptsCount = currentQuiz && user
+    ? results.filter(
+        r =>
+          r.quizId === currentQuiz.id &&
+          String(r.studentEmail || '').toLowerCase().trim() === String(user.email || '').toLowerCase().trim()
+      ).length
+    : 0;
+
+  const filteredResults = selectedQuizFilter === 'all'
+    ? results
     : results.filter(r => r.quizId === selectedQuizFilter);
 
   const handleExportFilteredResultsToExcel = () => {
@@ -156,11 +200,14 @@ function MainApp() {
 
   return (
     <div className={`min-h-screen ${themeStyles.bg} transition-colors duration-300`}>
-      <Header user={user} onLogout={() => setUser(null)} />
+      <Header user={user} onLogout={() => {
+        setCurrentQuiz(null);
+        setUser(null);
+      }} />
 
       <main className="max-w-6xl mx-auto p-6">
         {!user ? (
-          <AuthCard 
+          <AuthCard
             nameInput={nameInput}
             setNameInput={setNameInput}
             gmailInput={gmailInput}
@@ -168,15 +215,22 @@ function MainApp() {
             onLogin={handleGmailLogin}
           />
         ) : currentQuiz ? (
-          <StudentQuiz 
-            quiz={currentQuiz} 
-            user={user} 
+          <StudentQuiz
+            quiz={currentQuiz}
+            user={user}
+            previousAttemptsCount={previousAttemptsCount}
+            maxAttempts={currentQuiz.maxAttempts ?? 1}
+            shuffleQuestions={currentQuiz.shuffleQuestions ?? true}
+            onExit={() => setCurrentQuiz(null)}
             onFinish={(res) => {
               saveResult(res);
               setResults(getStoredResults());
               setCurrentQuiz(null);
-              alert(`Hoàn thành bài thi! Điểm của bạn: ${res.score}/${res.maxScore || res.totalQuestions}`);
-            }} 
+              const note = res.autoSubmittedByReload
+                ? " (Hệ thống tự động nộp bài do trang được tải lại)"
+                : "";
+              alert(`Hoàn thành bài thi${note}! Điểm của bạn: ${res.score}/${res.maxScore || res.totalQuestions}`);
+            }}
           />
         ) : (
           <div>
@@ -220,20 +274,20 @@ function MainApp() {
             ) : null}
 
             {activeTab === 'student' ? (
-              <StudentPortal 
+              <StudentPortal
                 pinCodeInput={pinCodeInput}
                 setPinCodeInput={setPinCodeInput}
                 onStartQuiz={handleStartQuizByPin}
               />
             ) : isTeacher ? (
               !unlockedTeacher ? (
-                <TeacherLock 
+                <TeacherLock
                   teacherPinInput={teacherPinInput}
                   setTeacherPinInput={setTeacherPinInput}
                   onUnlock={handleUnlockTeacher}
                 />
               ) : (
-                <TeacherDashboard 
+                <TeacherDashboard
                   newTitle={newTitle}
                   setNewTitle={setNewTitle}
                   importedQuestions={importedQuestions}
@@ -249,7 +303,7 @@ function MainApp() {
                   setSelectedQuizFilter={setSelectedQuizFilter}
                   handleExportFilteredResultsToExcel={handleExportFilteredResultsToExcel}
                   onLockAgain={() => setUnlockedTeacher(false)}
-                  onRefreshResults={() => setResults(getStoredResults())} // Truyền callback làm mới
+                  onRefreshResults={handleRefreshResults}
                 />
               )
             ) : (
