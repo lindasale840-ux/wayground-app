@@ -3,21 +3,40 @@ import QRCode from 'qrcode';
 import ExcelImporter from './ExcelImporter';
 import StudentResultModal from './StudentResultModal';
 import { useTheme } from '../context/ThemeContext';
-import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw, Share2, QrCode, Copy, Check, X } from 'lucide-react';
-import { clearAllResults, deleteResultItem } from '../services/storage';
+import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw, Share2, QrCode, Copy, Check, X, FileCode } from 'lucide-react';
+import { clearAllResults, deleteResultItem, getStoredQuizzes } from '../services/storage';
+import { PRESET_QUIZZES } from '../data/presetQuizzes';
 import ClassAllocationManager from './ClassAllocationManager';
 
-// Ngưỡng độ dài link dễ bị trình duyệt / ứng dụng chat cắt bớt -> tự chuyển sang chế độ QR code
-const LONG_URL_THRESHOLD = 1500;
+const normalizePin = (rawPin) => String(rawPin || '').replace(/\D+/g, '').trim();
 
-const encodeQuizToHash = (quizObj) => {
-  const jsonStr = JSON.stringify(quizObj);
-  const bytes = new TextEncoder().encode(jsonStr);
-  let binary = '';
-  bytes.forEach((b) => {
-    binary += String.fromCharCode(b);
-  });
-  return '#quiz=' + encodeURIComponent(btoa(binary));
+const collectAllQuizzesForPreset = (currentQuizzes = [], extraQuiz = null) => {
+  const byPin = new Map();
+  const withoutPin = [];
+
+  const upsert = (item) => {
+    if (!item || !item.id) return;
+    const clean = {
+      ...item,
+      id: String(item.id),
+      pinCode: normalizePin(item.pinCode),
+      questions: Array.isArray(item.questions) ? item.questions : [],
+    };
+    if (clean.pinCode) {
+      byPin.set(clean.pinCode, clean);
+    } else {
+      const idx = withoutPin.findIndex((q) => String(q.id) === clean.id);
+      if (idx >= 0) withoutPin[idx] = clean;
+      else withoutPin.unshift(clean);
+    }
+  };
+
+  (PRESET_QUIZZES || []).forEach(upsert);
+  (currentQuizzes || []).forEach(upsert);
+  (getStoredQuizzes() || []).forEach(upsert);
+  if (extraQuiz) upsert(extraQuiz);
+
+  return [...Array.from(byPin.values()), ...withoutPin];
 };
 
 export default function TeacherDashboard({
@@ -41,56 +60,49 @@ export default function TeacherDashboard({
   const { themeStyles, accent, isDarkMode } = useTheme();
   const [selectedResultForDetail, setSelectedResultForDetail] = useState(null);
   const [shareQuizTarget, setShareQuizTarget] = useState(null);
-  const [forceQrMode, setForceQrMode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [qrRenderError, setQrRenderError] = useState('');
   const qrCanvasRef = useRef(null);
 
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  const sharePin = String(shareQuizTarget?.pinCode || '').trim();
-  const fullShareUrl = shareQuizTarget
-    ? `${baseUrl}?pin=${encodeURIComponent(sharePin)}${encodeQuizToHash(shareQuizTarget)}`
-    : '';
-  const shortPinUrl = shareQuizTarget
+  const sharePin = normalizePin(shareQuizTarget?.pinCode);
+
+  // Luôn dùng link ngắn ?pin=XXXXXX để QR quét nhanh, rõ nét, không bao giờ bị cắt hash
+  const shortShareUrl = shareQuizTarget
     ? `${baseUrl}?pin=${encodeURIComponent(sharePin)}`
     : '';
 
-  const isLinkTooLong = fullShareUrl.length > LONG_URL_THRESHOLD;
-  const shouldShowQr = Boolean(shareQuizTarget) && (isLinkTooLong || forceQrMode);
-  const qrTargetValue = fullShareUrl.length <= 2400 ? fullShareUrl : shortPinUrl;
-
   useEffect(() => {
-    if (!shouldShowQr || !qrCanvasRef.current || !qrTargetValue) return;
+    if (!shareQuizTarget || !qrCanvasRef.current || !shortShareUrl) return;
     setQrRenderError('');
 
     QRCode.toCanvas(
       qrCanvasRef.current,
-      qrTargetValue,
+      shortShareUrl,
       {
         width: 220,
         margin: 2,
-        errorCorrectionLevel: qrTargetValue.length > 1200 ? 'L' : 'M'
+        errorCorrectionLevel: 'M'
       },
       (err) => {
         if (err) {
           console.error('Lỗi tạo QR code:', err);
-          setQrRenderError('Link dài vượt giới hạn QR. Hãy dùng link ngắn kèm mã PIN hoặc tách đề ngắn hơn.');
+          setQrRenderError('Không tạo được mã QR. Vui lòng thử lại.');
         }
       }
     );
-  }, [shouldShowQr, qrTargetValue]);
+  }, [shareQuizTarget, shortShareUrl]);
 
   const handleOpenShareModal = (quizItem) => {
     setShareQuizTarget(quizItem);
-    setForceQrMode(false);
     setCopiedLink(false);
     setQrRenderError('');
   };
 
   const handleCopyShareLink = async () => {
-    if (!fullShareUrl) return;
+    if (!shortShareUrl) return;
     try {
-      await navigator.clipboard.writeText(fullShareUrl);
+      await navigator.clipboard.writeText(shortShareUrl);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
@@ -105,6 +117,21 @@ export default function TeacherDashboard({
     a.href = url;
     a.download = `QR_${(shareQuizTarget.title || 'BaiThi').replace(/\s+/g, '_')}_${sharePin}.png`;
     a.click();
+  };
+
+  const handleExportPresetQuizzesFile = () => {
+    const allQuizzes = collectAllQuizzesForPreset(quizzes, shareQuizTarget);
+    const content =
+      `// Danh sách đề thi được đóng gói sẵn để điện thoại quét QR ngắn (?pin=XXXXXX)\n` +
+      `export const PRESET_QUIZZES = ${JSON.stringify(allQuizzes, null, 2)};\n`;
+
+    const blob = new Blob([content], { type: 'application/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'presetQuizzes.js';
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleClearOrphanResults = () => {
@@ -180,19 +207,30 @@ export default function TeacherDashboard({
         {/* BẢNG QUẢN LÝ ĐỀ THI */}
         <div className={`md:col-span-2 p-6 rounded-2xl ${themeStyles.card} border flex flex-col justify-between`}>
           <div>
-            <div className="flex justify-between items-center mb-4">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
               <h3 className="text-base font-bold flex items-center gap-2">
                 <FileText className={`w-4 h-4 ${accent.text}`} /> Quản lý danh sách đề thi ({quizzes.length})
               </h3>
-              <div className="relative w-48">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Tìm kiếm đề thi..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className={`w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none ${themeStyles.input}`}
-                />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportPresetQuizzesFile}
+                  className="py-1.5 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                  title="Tải file presetQuizzes.js để chép vào src/data/presetQuizzes.js và push lên Vercel"
+                >
+                  <FileCode className="w-3.5 h-3.5" />
+                  <span>Tải presetQuizzes.js</span>
+                </button>
+                <div className="relative w-44">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Tìm kiếm đề thi..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className={`w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none ${themeStyles.input}`}
+                  />
+                </div>
               </div>
             </div>
 
@@ -349,7 +387,7 @@ export default function TeacherDashboard({
         </div>
       </div>
 
-      {/* MODAL CHIA SẺ LINK (MẶC ĐỊNH) & TỰ CHUYỂN QR KHI LINK DÀI */}
+      {/* MODAL CHIA SẺ LINK NGẮN & MÃ QR THEO MÃ PIN */}
       {shareQuizTarget && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className={`max-w-md w-full p-6 rounded-2xl ${themeStyles.card} border shadow-2xl space-y-4`}>
@@ -369,31 +407,24 @@ export default function TeacherDashboard({
               </button>
             </div>
 
-            {isLinkTooLong ? (
-              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs">
-                Link hiện tại dài ({fullShareUrl.length} ký tự) nên dễ bị trình duyệt cắt bớt. Hệ thống đã chuyển sang <strong>QR code</strong> để quét thuận tiện hơn.
-              </div>
-            ) : (
-              <div className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${themeStyles.cardInner}`}>
-                <span>Đang dùng chế độ <strong>gửi link trực tiếp</strong> ({fullShareUrl.length} ký tự).</span>
-                <button
-                  type="button"
-                  onClick={() => setForceQrMode((prev) => !prev)}
-                  className="px-2.5 py-1 rounded-lg bg-slate-700/60 hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>{forceQrMode ? 'Ẩn QR' : 'Hiện QR'}</span>
-                </button>
-              </div>
-            )}
+            <div className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${themeStyles.cardInner}`}>
+              <span>Link ngắn ({shortShareUrl.length} ký tự) — quét QR ổn định cho cả đề dài.</span>
+              <button
+                type="button"
+                onClick={handleExportPresetQuizzesFile}
+                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+              >
+                <FileCode className="w-3.5 h-3.5" />
+                <span>Tải presetQuizzes.js</span>
+              </button>
+            </div>
 
-            {/* Link gửi bình thường */}
             <div className="space-y-2">
               <label className="block text-xs font-semibold opacity-80">Link bài kiểm tra:</label>
               <input
                 type="text"
                 readOnly
-                value={fullShareUrl}
+                value={shortShareUrl}
                 onFocus={(e) => e.target.select()}
                 className={`w-full p-2.5 rounded-xl border text-xs font-mono focus:outline-none ${themeStyles.input}`}
               />
@@ -407,31 +438,29 @@ export default function TeacherDashboard({
               </button>
             </div>
 
-            {/* Chỉ hiển thị QR khi link quá dài hoặc giáo viên chủ động bấm Hiện QR */}
-            {shouldShowQr && (
-              <div className={`p-4 rounded-2xl border ${themeStyles.cardInner} flex flex-col items-center space-y-2.5`}>
-                {qrRenderError ? (
-                  <p className="text-xs text-rose-400 text-center py-4">{qrRenderError}</p>
-                ) : (
-                  <div className="bg-white p-2.5 rounded-xl shadow">
-                    <canvas ref={qrCanvasRef} />
-                  </div>
-                )}
-                <p className="text-[11px] opacity-75 text-center">
-                  Quét mã QR để mở trang và nhập mã PIN <strong>{sharePin}</strong>.
-                </p>
-                {!qrRenderError && (
-                  <button
-                    type="button"
-                    onClick={handleDownloadQrImage}
-                    className="py-2 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 transition"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Tải ảnh QR</span>
-                  </button>
-                )}
-              </div>
-            )}
+            <div className={`p-4 rounded-2xl border ${themeStyles.cardInner} flex flex-col items-center space-y-2.5`}>
+              {qrRenderError ? (
+                <p className="text-xs text-rose-400 text-center py-4">{qrRenderError}</p>
+              ) : (
+                <div className="bg-white p-2.5 rounded-xl shadow">
+                  <canvas ref={qrCanvasRef} />
+                </div>
+              )}
+              <p className="text-[11px] opacity-75 text-center flex items-center justify-center gap-1">
+                <QrCode className="w-3.5 h-3.5 inline" />
+                <span>Quét mã QR để mở trang với mã PIN <strong>{sharePin}</strong>.</span>
+              </p>
+              {!qrRenderError && (
+                <button
+                  type="button"
+                  onClick={handleDownloadQrImage}
+                  className="py-2 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Tải ảnh QR</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
