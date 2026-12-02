@@ -73,20 +73,19 @@ function MainApp() {
     setResults(getStoredResults());
   }, []);
 
-  const handleGmailLogin = async () => {
-    let loggedUser = await loginWithGoogle();
+  const handleGmailLogin = () => {
+    const cleanEmail = gmailInput.trim().toLowerCase();
+    const cleanName = nameInput.trim();
 
-    if (!loggedUser) {
-      if (gmailInput.endsWith('@gmail.com') && nameInput.trim()) {
-        loggedUser = { name: nameInput, email: gmailInput };
-      } else {
-        alert("Vui lòng nhập họ tên và Gmail hợp lệ!");
-        return;
-      }
+    if (!cleanEmail.endsWith('@gmail.com') || !cleanName) {
+      alert("Vui lòng nhập họ tên và Gmail hợp lệ!");
+      return;
     }
 
+    const loggedUser = { name: cleanName, email: cleanEmail };
     setUser(loggedUser);
-    if (TEACHER_EMAILS.includes(loggedUser.email.toLowerCase().trim())) {
+
+    if (TEACHER_EMAILS.includes(cleanEmail)) {
       setActiveTab('teacher');
       setUnlockedTeacher(true);
     } else {

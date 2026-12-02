@@ -24,6 +24,7 @@ export default function Header({ user, onLogout }) {
           {accentColors.map((color) => (
             <button
               key={color.id}
+              type="button"
               onClick={() => setAccent(color)}
               title={color.name}
               className={`w-5 h-5 rounded-full ${color.bg} transition transform hover:scale-110 ${accent.id === color.id ? 'ring-2 ring-white scale-110 shadow-md' : 'opacity-70 hover:opacity-100'}`}
@@ -33,6 +34,7 @@ export default function Header({ user, onLogout }) {
 
         {/* Nút bật/tắt Dark - Light Mode */}
         <button
+          type="button"
           onClick={() => setIsDarkMode(!isDarkMode)}
           className={`p-2 rounded-xl border transition ${isDarkMode ? 'bg-slate-800 border-slate-700 text-amber-400' : 'bg-white border-slate-300 text-indigo-600 shadow-sm'}`}
           title="Đổi giao diện Sáng / Tối"
@@ -48,7 +50,7 @@ export default function Header({ user, onLogout }) {
               <p className="font-semibold">{user.name}</p>
               <p className={`text-[10px] ${themeStyles.subText}`}>{user.email}</p>
             </div>
-            <button onClick={onLogout} title="Đăng xuất" className="ml-2 text-slate-400 hover:text-rose-400">
+            <button type="button" onClick={onLogout} title="Đăng xuất" className="ml-2 text-slate-400 hover:text-rose-400">
               <LogOut className="w-4 h-4" />
             </button>
           </div>
