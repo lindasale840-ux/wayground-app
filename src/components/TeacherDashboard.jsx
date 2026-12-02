@@ -5,6 +5,7 @@ import StudentResultModal from './StudentResultModal';
 import { useTheme } from '../context/ThemeContext';
 import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw, Share2, QrCode, Copy, Check, X } from 'lucide-react';
 import { clearAllResults, deleteResultItem } from '../services/storage';
+import ClassAllocationManager from './ClassAllocationManager';
 
 // Ngưỡng độ dài link dễ bị trình duyệt / ứng dụng chat cắt bớt -> tự chuyển sang chế độ QR code
 const LONG_URL_THRESHOLD = 1500;
@@ -439,6 +440,7 @@ export default function TeacherDashboard({
         result={selectedResultForDetail}
         onClose={() => setSelectedResultForDetail(null)}
       />
+      <ClassAllocationManager />
     </div>
   );
 }
