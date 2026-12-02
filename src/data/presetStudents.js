@@ -1,37 +1,41 @@
 export const PRESET_CLASSES = [
   {
-    "id": "class_1a",
-    "name": "Lớp 1A"
-  },
-  {
-    "id": "class_2a",
-    "name": "Lớp 2A"
+    "id": "class_1796235863596",
+    "name": "KID9"
   }
 ];
 
 export const PRESET_STUDENTS = [
   {
-    "id": "stu_1796233795086_0_pwz6",
-    "name": "Thịnh Già",
-    "email": "thinhgia@gmail.com",
-    "password": "thinhgia123",
-    "classId": "class_1a",
+    "id": "stu_1796235915409_0_vapv",
+    "name": "Nguyễn Tuấn Minh",
+    "email": "nguyentuanminh@gmail.com",
+    "password": "nguyentuanminh123",
+    "classId": "class_1796235863596",
     "createdAt": "3/12/2026"
   },
   {
-    "id": "stu_1796233795088_1_m2ky",
-    "name": "Thảo Xinh",
-    "email": "thaoxinh@gmail.com",
-    "password": "thaoxinh123",
-    "classId": "class_1a",
+    "id": "stu_1796235915420_1_0gun",
+    "name": "Nguyễn Khánh Minh Châu",
+    "email": "nguyenkhanhminhchau@gmail.com",
+    "password": "nguyenkhanhminhchau123",
+    "classId": "class_1796235863596",
     "createdAt": "3/12/2026"
   },
   {
-    "id": "stu_1796233795088_2_rbrp",
-    "name": "Ngân Thúi",
-    "email": "nganthui@gmail.com",
-    "password": "nganthui123",
-    "classId": "class_1a",
+    "id": "stu_1796235915420_2_ok8a",
+    "name": "Nguyễn Diệp Linh",
+    "email": "nguyendieplinh@gmail.com",
+    "password": "nguyendieplinh123",
+    "classId": "class_1796235863596",
+    "createdAt": "3/12/2026"
+  },
+  {
+    "id": "stu_1796235915420_3_h20u",
+    "name": "Mai Thế Huy",
+    "email": "maithehuy@gmail.com",
+    "password": "maithehuy123",
+    "classId": "class_1796235863596",
     "createdAt": "3/12/2026"
   }
 ];
