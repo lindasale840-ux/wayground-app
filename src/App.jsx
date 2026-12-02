@@ -13,12 +13,13 @@ import { ShieldAlert, GraduationCap, LayoutDashboard, AlertTriangle } from 'luci
 import * as XLSX from 'xlsx';
 
 const TEACHER_EMAILS = [
-  "thaygiaocuaban@gmail.com",
+  "thinhgia@gmail.com",
   "thaoxinh@gmail.com"
 ];
 const TEACHER_SECRET_PIN = "888888";
 const ACTIVE_ATTEMPT_PREFIX = "wayground_active_attempt_";
 const QUIZ_STORAGE_KEY = "wayground_quizzes_v2";
+const RESULTS_STORAGE_KEY = "wayground_results_v2";
 
 const normalizePin = (rawPin) => String(rawPin || '').replace(/\D+/g, '').trim();
 
@@ -32,7 +33,6 @@ const normalizeQuizItem = (quiz) => {
   };
 };
 
-// Hợp nhất đề đóng gói sẵn trong repo, đề lưu trong localStorage và đề gửi kèm qua hash
 const mergeQuizzes = (localQuizzes, presetQuizzes, sharedQuiz = null) => {
   const byPin = new Map();
   const withoutPin = [];
@@ -62,7 +62,6 @@ const mergeQuizzes = (localQuizzes, presetQuizzes, sharedQuiz = null) => {
   return [...Array.from(byPin.values()), ...withoutPin];
 };
 
-// Xóa các key đánh dấu lượt làm dở dang trong localStorage khi xóa đề hoặc xóa kết quả
 const clearActiveAttemptKeys = ({ quizId = null, studentEmail = null } = {}) => {
   try {
     const encodedStudent = studentEmail ? encodeURIComponent(studentEmail.toLowerCase().trim()) : null;
@@ -88,7 +87,6 @@ const clearActiveAttemptKeys = ({ quizId = null, studentEmail = null } = {}) => 
   }
 };
 
-// Giải nén dữ liệu đề thi gắn trong hash của link (#quiz=...) cho đề ngắn dự phòng
 const decodeQuizFromHash = () => {
   try {
     const hash = window.location.hash || '';
@@ -202,6 +200,52 @@ function MainApp() {
 
     setResults(getStoredResults());
   }, []);
+
+  // Gộp các kết quả học sinh gửi từ Zalo vào danh sách điểm hiện tại, tự bỏ qua bản trùng
+  const handleImportResults = (importedList) => {
+    if (!Array.isArray(importedList) || importedList.length === 0) {
+      return { added: 0, skipped: 0 };
+    }
+
+    const currentStored = getStoredResults();
+    const existingIds = new Set(currentStored.map((r) => String(r.id || '')));
+    const existingKeys = new Set(
+      currentStored.map(
+        (r) => `${String(r.studentEmail || r.studentName || '').toLowerCase()}_${String(r.quizId || '')}_${String(r.submittedAt || '')}`
+      )
+    );
+
+    let added = 0;
+    let skipped = 0;
+    const newItems = [];
+
+    for (const item of importedList) {
+      const cleanId = String(item.id || `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+      const uniqueKey = `${String(item.studentEmail || item.studentName || '').toLowerCase()}_${String(item.quizId || '')}_${String(item.submittedAt || '')}`;
+
+      if ((cleanId && existingIds.has(cleanId)) || existingKeys.has(uniqueKey)) {
+        skipped += 1;
+        continue;
+      }
+
+      existingIds.add(cleanId);
+      existingKeys.add(uniqueKey);
+      newItems.push({ ...item, id: cleanId });
+      added += 1;
+    }
+
+    if (newItems.length > 0) {
+      const merged = [...newItems, ...currentStored];
+      try {
+        localStorage.setItem(RESULTS_STORAGE_KEY, JSON.stringify(merged));
+      } catch (err) {
+        console.error("Lỗi lưu kết quả nhập từ Zalo:", err);
+      }
+      setResults(getStoredResults());
+    }
+
+    return { added, skipped };
+  };
 
   const handleGmailLogin = () => {
     const cleanEmail = gmailInput.trim().toLowerCase();
@@ -454,6 +498,7 @@ function MainApp() {
                   handleExportFilteredResultsToExcel={handleExportFilteredResultsToExcel}
                   onLockAgain={() => setUnlockedTeacher(false)}
                   onRefreshResults={handleRefreshResults}
+                  onImportResults={handleImportResults}
                 />
               )
             ) : (

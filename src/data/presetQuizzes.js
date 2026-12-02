@@ -319,5 +319,56 @@ export const PRESET_QUIZZES = [
     "maxAttempts": 1,
     "shuffleQuestions": true,
     "createdAt": "2/12/2026"
+  },
+  {
+    "id": "1796232391797",
+    "pinCode": "368787",
+    "title": "test1",
+    "questions": [
+      {
+        "id": 1,
+        "question": "Nghe câu tiếng Trung và chọn nghĩa đúng:",
+        "options": [
+          "Xin chào",
+          "Tạm biệt",
+          "Cảm ơn",
+          "Xin lỗi"
+        ],
+        "correctAnswer": "Xin chào",
+        "explanation": "你好 (nǐ hǎo) nghĩa là xin chào.",
+        "timeLimit": 30,
+        "type": "multiple_choice",
+        "points": 1,
+        "imageUrl": "",
+        "ttsText": "你好"
+      },
+      {
+        "id": 2,
+        "question": "Hãy đọc phát âm chính xác từ sau: 你好 (Nǐ hǎo)",
+        "options": [],
+        "correctAnswer": "你好",
+        "explanation": "Đọc chuẩn thanh điệu Nǐ hǎo.",
+        "timeLimit": 30,
+        "type": "speaking",
+        "points": 2,
+        "imageUrl": "",
+        "ttsText": "你好"
+      },
+      {
+        "id": 3,
+        "question": "Hoàn thành câu sau: 我 ___ 中国人 (Wǒ ___ zhōngguó rén)",
+        "options": [],
+        "correctAnswer": "是",
+        "explanation": "Tôi là người Trung Quốc -> 我是中国人.",
+        "timeLimit": 40,
+        "type": "fill_in_the_blank",
+        "points": 1,
+        "imageUrl": "",
+        "ttsText": "我是中国人"
+      }
+    ],
+    "maxAttempts": 1,
+    "shuffleQuestions": true,
+    "createdAt": "3/12/2026"
   }
 ];

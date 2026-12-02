@@ -3,9 +3,10 @@ import QRCode from 'qrcode';
 import ExcelImporter from './ExcelImporter';
 import StudentResultModal from './StudentResultModal';
 import { useTheme } from '../context/ThemeContext';
-import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw, Share2, QrCode, Copy, Check, X, FileCode } from 'lucide-react';
+import { Plus, FileText, Download, Trash2, Search, Key, Calendar, Eye, RefreshCw, Share2, QrCode, Copy, Check, X, FileCode, ClipboardPaste } from 'lucide-react';
 import { clearAllResults, deleteResultItem, getStoredQuizzes } from '../services/storage';
 import { PRESET_QUIZZES } from '../data/presetQuizzes';
+import { parseResultsFromZaloText } from '../utils/resultTransfer';
 import ClassAllocationManager from './ClassAllocationManager';
 
 const normalizePin = (rawPin) => String(rawPin || '').replace(/\D+/g, '').trim();
@@ -55,7 +56,8 @@ export default function TeacherDashboard({
   setSelectedQuizFilter,
   handleExportFilteredResultsToExcel,
   onLockAgain,
-  onRefreshResults
+  onRefreshResults,
+  onImportResults
 }) {
   const { themeStyles, accent, isDarkMode } = useTheme();
   const [selectedResultForDetail, setSelectedResultForDetail] = useState(null);
@@ -64,10 +66,13 @@ export default function TeacherDashboard({
   const [qrRenderError, setQrRenderError] = useState('');
   const qrCanvasRef = useRef(null);
 
+  // State cho ô dán nhận kết quả gửi từ Zalo của học sinh
+  const [zaloPasteText, setZaloPasteText] = useState('');
+  const [zaloImportNotice, setZaloImportNotice] = useState('');
+
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
   const sharePin = normalizePin(shareQuizTarget?.pinCode);
 
-  // Luôn dùng link ngắn ?pin=XXXXXX để QR quét nhanh, rõ nét, không bao giờ bị cắt hash
   const shortShareUrl = shareQuizTarget
     ? `${baseUrl}?pin=${encodeURIComponent(sharePin)}`
     : '';
@@ -132,6 +137,30 @@ export default function TeacherDashboard({
     a.download = 'presetQuizzes.js';
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleImportZaloResults = () => {
+    const { validResults, errorCount } = parseResultsFromZaloText(zaloPasteText);
+
+    if (validResults.length === 0) {
+      setZaloImportNotice(
+        errorCount > 0
+          ? "Không đọc được mã kết quả. Hãy kiểm tra xem đoạn tin nhắn có bị mất phần [KQ_START]...[KQ_END] không."
+          : "Không tìm thấy mã kết quả nào trong nội dung vừa dán."
+      );
+      return;
+    }
+
+    const res = onImportResults ? onImportResults(validResults) : { added: 0, skipped: 0 };
+    const msg =
+      `Đã thêm ${res.added} bài làm vào bảng điểm` +
+      (res.skipped > 0 ? ` (bỏ qua ${res.skipped} bài đã có sẵn)` : '') +
+      (errorCount > 0 ? ` — ${errorCount} đoạn bị lỗi.` : '.');
+
+    setZaloImportNotice(msg);
+    if (res.added > 0) {
+      setZaloPasteText('');
+    }
   };
 
   const handleClearOrphanResults = () => {
@@ -285,8 +314,51 @@ export default function TeacherDashboard({
         </div>
       </div>
 
-      {/* BẢNG BÁO CÁO KẾT QUẢ & NÚT DỌN DẸP */}
+      {/* BẢNG BÁO CÁO KẾT QUẢ & NHẬN KẾT QUẢ TỪ ZALO */}
       <div className={`p-6 rounded-2xl ${themeStyles.card} border`}>
+        <div className={`mb-5 p-4 rounded-xl border ${themeStyles.cardInner} space-y-2.5`}>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-bold flex items-center gap-1.5">
+              <ClipboardPaste className={`w-4 h-4 ${accent.text}`} />
+              <span>Nạp kết quả từ tin nhắn Zalo học sinh gửi (dán 1 hoặc nhiều tin nhắn cùng lúc)</span>
+            </h4>
+            {zaloPasteText && (
+              <button
+                type="button"
+                onClick={() => {
+                  setZaloPasteText('');
+                  setZaloImportNotice('');
+                }}
+                className="text-[11px] opacity-75 hover:opacity-100 underline"
+              >
+                Xóa ô dán
+              </button>
+            )}
+          </div>
+
+          <textarea
+            rows={3}
+            value={zaloPasteText}
+            onChange={(e) => setZaloPasteText(e.target.value)}
+            placeholder="Dán tin nhắn kết quả học sinh/phụ huynh gửi từ Zalo vào đây..."
+            className={`w-full p-2.5 rounded-xl border text-xs focus:outline-none ${themeStyles.input}`}
+          />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleImportZaloResults}
+              disabled={!zaloPasteText.trim()}
+              className={`py-2 px-4 rounded-xl text-xs font-bold text-white ${accent.bg} ${accent.hover} disabled:opacity-50 transition`}
+            >
+              Nạp vào bảng điểm
+            </button>
+            {zaloImportNotice && (
+              <span className="text-xs font-semibold text-emerald-400">{zaloImportNotice}</span>
+            )}
+          </div>
+        </div>
+
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
           <div className="flex items-center gap-3">
             <h3 className="text-base font-bold flex items-center gap-2">
