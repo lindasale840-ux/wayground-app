@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import * as XLSX from 'xlsx';
 import { useTheme } from '../context/ThemeContext';
 import {
   Users,
@@ -9,13 +10,16 @@ import {
   ArrowRightLeft,
   Copy,
   Check,
-  Search
+  Search,
+  FileCode,
+  Download
 } from 'lucide-react';
+import { PRESET_CLASSES, PRESET_STUDENTS } from '../data/presetStudents';
 
 const CLASSES_STORAGE_KEY = 'wayground_classes_v1';
 const STUDENTS_STORAGE_KEY = 'wayground_students_v1';
 
-const DEFAULT_CLASSES = [
+const FALLBACK_CLASSES = [
   { id: 'class_1a', name: 'Lớp 1A' },
   { id: 'class_2a', name: 'Lớp 2A' }
 ];
@@ -48,7 +52,6 @@ const generateUniqueAccount = (fullName, existingStudents = [], editingStudentId
     suffix += 1;
   }
 
-  // Mật khẩu tự sinh gọn cho học sinh (nếu trùng tên thì thêm số thứ tự)
   const password = suffix === 1 ? `${baseSlug}123` : `${baseSlug}${suffix - 1}123`;
 
   return {
@@ -57,39 +60,76 @@ const generateUniqueAccount = (fullName, existingStudents = [], editingStudentId
   };
 };
 
-const loadClasses = () => {
+const mergeClassLists = (presetList = [], localList = []) => {
+  const map = new Map();
+  const base = Array.isArray(presetList) && presetList.length > 0 ? presetList : FALLBACK_CLASSES;
+
+  base.forEach((c) => {
+    if (c && c.id && c.name) {
+      map.set(String(c.id), { id: String(c.id), name: String(c.name) });
+    }
+  });
+
+  (localList || []).forEach((c) => {
+    if (c && c.id && c.name) {
+      map.set(String(c.id), { id: String(c.id), name: String(c.name) });
+    }
+  });
+
+  const merged = Array.from(map.values());
+  return merged.length > 0 ? merged : FALLBACK_CLASSES;
+};
+
+const mergeStudentLists = (presetList = [], localList = []) => {
+  const byEmail = new Map();
+
+  const upsert = (s) => {
+    if (!s || !s.email) return;
+    const cleanEmail = String(s.email).trim().toLowerCase();
+    byEmail.set(cleanEmail, {
+      id: s.id || `stu_${cleanEmail}`,
+      name: String(s.name || '').trim(),
+      email: cleanEmail,
+      password: String(s.password || '').trim(),
+      classId: s.classId || 'class_1a',
+      createdAt: s.createdAt || new Date().toLocaleDateString('vi-VN')
+    });
+  };
+
+  (presetList || []).forEach(upsert);
+  (localList || []).forEach(upsert);
+
+  return Array.from(byEmail.values());
+};
+
+const loadInitialClasses = () => {
   try {
     const raw = localStorage.getItem(CLASSES_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(CLASSES_STORAGE_KEY, JSON.stringify(DEFAULT_CLASSES));
-      return DEFAULT_CLASSES;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_CLASSES;
+    const localParsed = raw ? JSON.parse(raw) : [];
+    return mergeClassLists(PRESET_CLASSES, Array.isArray(localParsed) ? localParsed : []);
   } catch {
-    return DEFAULT_CLASSES;
+    return mergeClassLists(PRESET_CLASSES, []);
   }
 };
 
-const loadStudents = () => {
+const loadInitialStudents = () => {
   try {
     const raw = localStorage.getItem(STUDENTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const localParsed = raw ? JSON.parse(raw) : [];
+    return mergeStudentLists(PRESET_STUDENTS, Array.isArray(localParsed) ? localParsed : []);
   } catch {
-    return [];
+    return mergeStudentLists(PRESET_STUDENTS, []);
   }
 };
 
 export default function ClassAllocationManager({ onAccountsChange }) {
   const { themeStyles, accent, isDarkMode } = useTheme();
 
-  const [classes, setClasses] = useState(() => loadClasses());
-  const [students, setStudents] = useState(() => loadStudents());
+  const [classes, setClasses] = useState(() => loadInitialClasses());
+  const [students, setStudents] = useState(() => loadInitialStudents());
 
   const [selectedClassId, setSelectedClassId] = useState(() => {
-    const initialClasses = loadClasses();
+    const initialClasses = loadInitialClasses();
     return initialClasses[0]?.id || 'all';
   });
   const [newClassName, setNewClassName] = useState('');
@@ -97,7 +137,7 @@ export default function ClassAllocationManager({ onAccountsChange }) {
   // Form thêm nhanh 1 hoặc nhiều học sinh (mỗi dòng 1 họ tên)
   const [bulkNamesInput, setBulkNamesInput] = useState('');
   const [targetAddClassId, setTargetAddClassId] = useState(() => {
-    const initialClasses = loadClasses();
+    const initialClasses = loadInitialClasses();
     return initialClasses[0]?.id || 'class_1a';
   });
 
@@ -137,6 +177,20 @@ export default function ClassAllocationManager({ onAccountsChange }) {
     });
     return map;
   }, [classes]);
+
+  const handleExportPresetStudentsFile = () => {
+    const content =
+      `export const PRESET_CLASSES = ${JSON.stringify(classes, null, 2)};\n\n` +
+      `export const PRESET_STUDENTS = ${JSON.stringify(students, null, 2)};\n`;
+
+    const blob = new Blob([content], { type: 'application/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'presetStudents.js';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleCreateClass = (e) => {
     e.preventDefault();
@@ -298,6 +352,31 @@ export default function ClassAllocationManager({ onAccountsChange }) {
     });
   }, [students, selectedClassId, searchText]);
 
+  const handleExportAccountsToExcel = () => {
+    if (visibleStudents.length === 0) {
+      alert('Không có tài khoản học sinh nào để xuất file Excel!');
+      return;
+    }
+
+    const rows = visibleStudents.map((stu, idx) => ({
+      'STT': idx + 1,
+      'Họ tên': stu.name,
+      'Lớp': classMap[stu.classId] || '',
+      'Email': stu.email,
+      'Mật khẩu': stu.password
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'TaiKhoanHocSinh');
+
+    const classLabel =
+      selectedClassId === 'all'
+        ? 'TatCaLop'
+        : (classMap[selectedClassId] || 'Lop').replace(/\s+/g, '_');
+    XLSX.writeFile(workbook, `TaiKhoan_${classLabel}.xlsx`);
+  };
+
   return (
     <div className="space-y-6">
       <div className="grid lg:grid-cols-3 gap-6">
@@ -376,15 +455,35 @@ export default function ClassAllocationManager({ onAccountsChange }) {
               <Users className={`w-4 h-4 ${accent.text}`} /> Phân bổ lớp & Tài khoản ({visibleStudents.length} học sinh)
             </h3>
 
-            <div className="relative w-52">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Tìm tên hoặc email..."
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                className={`w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none ${themeStyles.input}`}
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportAccountsToExcel}
+                className="py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition shadow"
+                title="Xuất danh sách tài khoản ra file Excel"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Xuất Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPresetStudentsFile}
+                className="py-1.5 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                title="Tải file presetStudents.js để chép vào src/data/presetStudents.js và push lên Vercel"
+              >
+                <FileCode className="w-3.5 h-3.5" />
+                <span>Tải presetStudents.js</span>
+              </button>
+              <div className="relative w-44">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Tìm tên hoặc email..."
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  className={`w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none ${themeStyles.input}`}
+                />
+              </div>
             </div>
           </div>
 

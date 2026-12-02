@@ -9,6 +9,7 @@ import TeacherDashboard from './components/TeacherDashboard';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { getStoredQuizzes, saveQuiz, deleteQuizById, getStoredResults, saveResult } from './services/storage';
 import { PRESET_QUIZZES } from './data/presetQuizzes';
+import { PRESET_STUDENTS } from './data/presetStudents';
 import { ShieldAlert, GraduationCap, LayoutDashboard, AlertTriangle } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -20,8 +21,41 @@ const TEACHER_SECRET_PIN = "888888";
 const ACTIVE_ATTEMPT_PREFIX = "wayground_active_attempt_";
 const QUIZ_STORAGE_KEY = "wayground_quizzes_v2";
 const RESULTS_STORAGE_KEY = "wayground_results_v2";
+const STUDENTS_STORAGE_KEY = "wayground_students_v1";
 
 const normalizePin = (rawPin) => String(rawPin || '').replace(/\D+/g, '').trim();
+
+const mergeStudentLists = (presetList = [], localList = []) => {
+  const byEmail = new Map();
+
+  const upsert = (s) => {
+    if (!s || !s.email) return;
+    const cleanEmail = String(s.email).trim().toLowerCase();
+    byEmail.set(cleanEmail, {
+      id: s.id || `stu_${cleanEmail}`,
+      name: String(s.name || '').trim(),
+      email: cleanEmail,
+      password: String(s.password || '').trim(),
+      classId: s.classId || 'class_1a',
+      createdAt: s.createdAt || new Date().toLocaleDateString('vi-VN')
+    });
+  };
+
+  (presetList || []).forEach(upsert);
+  (localList || []).forEach(upsert);
+
+  return Array.from(byEmail.values());
+};
+
+const loadMergedStudents = () => {
+  try {
+    const raw = localStorage.getItem(STUDENTS_STORAGE_KEY);
+    const localParsed = raw ? JSON.parse(raw) : [];
+    return mergeStudentLists(PRESET_STUDENTS, Array.isArray(localParsed) ? localParsed : []);
+  } catch {
+    return mergeStudentLists(PRESET_STUDENTS, []);
+  }
+};
 
 const normalizeQuizItem = (quiz) => {
   if (!quiz || !quiz.id) return null;
@@ -135,9 +169,11 @@ function MainApp() {
   const [user, setUser] = useState(null);
   const [gmailInput, setGmailInput] = useState('');
   const [nameInput, setNameInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
 
   const [quizzes, setQuizzes] = useState([]);
   const [results, setResults] = useState([]);
+  const [studentAccounts, setStudentAccounts] = useState(() => loadMergedStudents());
   const [linkImportNotice, setLinkImportNotice] = useState('');
 
   const isTeacher = user && TEACHER_EMAILS.includes(user.email.toLowerCase().trim());
@@ -199,6 +235,7 @@ function MainApp() {
     }
 
     setResults(getStoredResults());
+    setStudentAccounts(loadMergedStudents());
   }, []);
 
   // Gộp các kết quả học sinh gửi từ Zalo vào danh sách điểm hiện tại, tự bỏ qua bản trùng
@@ -250,21 +287,51 @@ function MainApp() {
   const handleGmailLogin = () => {
     const cleanEmail = gmailInput.trim().toLowerCase();
     const cleanName = nameInput.trim();
+    const cleanPassword = passwordInput.trim();
 
-    if (!cleanEmail.endsWith('@gmail.com') || !cleanName) {
-      alert("Vui lòng nhập họ tên và Gmail hợp lệ!");
+    if (!cleanEmail.endsWith('@gmail.com')) {
+      alert("Vui lòng nhập địa chỉ Gmail hợp lệ!");
       return;
     }
 
-    const loggedUser = { name: cleanName, email: cleanEmail };
-    setUser(loggedUser);
-
+    // Nếu là giáo viên -> đăng nhập thẳng vào trang quản trị
     if (TEACHER_EMAILS.includes(cleanEmail)) {
+      if (!cleanName) {
+        alert("Vui lòng nhập họ tên giáo viên!");
+        return;
+      }
+      setUser({ name: cleanName, email: cleanEmail });
       setActiveTab('teacher');
       setUnlockedTeacher(true);
-    } else {
-      setActiveTab('student');
+      setPasswordInput('');
+      return;
     }
+
+    // Nếu là học sinh -> bắt buộc khớp đúng tài khoản và mật khẩu đã được giáo viên tạo
+    const latestStudents = loadMergedStudents();
+    setStudentAccounts(latestStudents);
+
+    const matchedStudent = latestStudents.find(
+      (s) => String(s.email || '').trim().toLowerCase() === cleanEmail
+    );
+
+    if (!matchedStudent) {
+      alert("Tài khoản Gmail này chưa được giáo viên tạo trong danh sách lớp. Vui lòng kiểm tra lại đúng Gmail được cấp!");
+      return;
+    }
+
+    if (!cleanPassword || String(matchedStudent.password || '').trim() !== cleanPassword) {
+      alert("Mật khẩu không chính xác! Vui lòng nhập đúng mật khẩu được giáo viên cấp.");
+      return;
+    }
+
+    setUser({
+      name: matchedStudent.name || cleanName,
+      email: matchedStudent.email,
+      classId: matchedStudent.classId
+    });
+    setActiveTab('student');
+    setPasswordInput('');
   };
 
   const handleUnlockTeacher = (e) => {
@@ -407,6 +474,8 @@ function MainApp() {
             setNameInput={setNameInput}
             gmailInput={gmailInput}
             setGmailInput={setGmailInput}
+            passwordInput={passwordInput}
+            setPasswordInput={setPasswordInput}
             onLogin={handleGmailLogin}
           />
         ) : currentQuiz ? (
