@@ -1,6 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTheme } from '../context/ThemeContext';
 import { Clock, CheckCircle2, XCircle, ArrowRight, Volume2, Mic, MicOff } from 'lucide-react';
+
+const PINYIN_TONES = [
+  'ā', 'á', 'ǎ', 'à',
+  'ē', 'é', 'ě', 'è',
+  'ī', 'í', 'ǐ', 'ì',
+  'ō', 'ó', 'ǒ', 'ò',
+  'ū', 'ú', 'ǔ', 'ù',
+  'ü', 'ǖ', 'ǘ', 'ǚ', 'ǜ'
+];
 
 const playSound = (type) => {
   try {
@@ -45,6 +54,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
 
   // State cho câu hỏi điền vào chỗ trống (Fill in the blank)
   const [textAnswer, setTextAnswer] = useState('');
+  const fillInputRef = useRef(null);
 
   // State cho nút nghe đọc tiếng Trung (Text-to-Speech)
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -167,6 +177,28 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     recognition.start();
   };
 
+  const handleInsertToneChar = (char) => {
+    if (isAnswered) return;
+
+    const inputEl = fillInputRef.current;
+    if (!inputEl) {
+      setTextAnswer((prev) => prev + char);
+      return;
+    }
+
+    const start = inputEl.selectionStart ?? textAnswer.length;
+    const end = inputEl.selectionEnd ?? textAnswer.length;
+    const nextValue = textAnswer.slice(0, start) + char + textAnswer.slice(end);
+
+    setTextAnswer(nextValue);
+
+    requestAnimationFrame(() => {
+      inputEl.focus();
+      const nextCursorPos = start + char.length;
+      inputEl.setSelectionRange(nextCursorPos, nextCursorPos);
+    });
+  };
+
   const handleTextSubmit = () => {
     if (!textAnswer.trim()) {
       alert("Vui lòng nhập câu trả lời của bạn!");
@@ -262,6 +294,45 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     }
   };
 
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      const activeTag = document.activeElement?.tagName?.toLowerCase();
+      const isTypingInInput = activeTag === 'input' || activeTag === 'textarea';
+
+      if (isAnswered && e.key === 'Enter') {
+        e.preventDefault();
+        handleNextQuestion();
+        return;
+      }
+
+      if (isTypingInInput) {
+        if (!isAnswered && currentQuestion.type === 'fill_in_the_blank' && e.key === 'Enter') {
+          e.preventDefault();
+          handleTextSubmit();
+        }
+        return;
+      }
+
+      const qType = currentQuestion.type || 'multiple_choice';
+
+      if (!isAnswered && (qType === 'multiple_choice' || qType === 'multiple_select') && currentQuestion.options) {
+        const idx = Number(e.key) - 1;
+        if (idx >= 0 && idx < currentQuestion.options.length) {
+          e.preventDefault();
+          handleSelectOption(currentQuestion.options[idx]);
+        }
+      }
+
+      if (!isAnswered && qType === 'multiple_select' && e.key === 'Enter' && selectedAnswers.length > 0) {
+        e.preventDefault();
+        checkAndSubmitAnswer(selectedAnswers);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAnswered, currentIndex, currentQuestion, selectedAnswers, textAnswer]);
+
   const isOptionCorrect = (opt) => {
     const rawCorrect = currentQuestion.correctAnswer || "";
     if (typeof rawCorrect === 'string') {
@@ -271,10 +342,11 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   };
 
   const textForSpeech = currentQuestion.ttsText || currentQuestion.question;
+  const progressPercent = Math.round(((currentIndex + (isAnswered ? 1 : 0)) / quiz.questions.length) * 100);
 
   return (
     <div className={`max-w-2xl mx-auto p-8 rounded-2xl ${themeStyles.card} border shadow-2xl transition-all duration-300`}>
-      <div className="flex justify-between items-center mb-6 pb-4 border-b border-slate-700/30">
+      <div className="flex justify-between items-center mb-4 pb-4 border-b border-slate-700/30">
         <div>
           <span className={`text-xs font-bold px-3 py-1 rounded-full bg-slate-800/50 ${accent.text} border border-slate-700/50`}>
             Câu {currentIndex + 1} / {quiz.questions.length} • ({Number(currentQuestion.points) || 1} điểm)
@@ -288,11 +360,28 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
         </div>
       </div>
 
+      {/* Thanh tiến độ & gợi ý phím tắt */}
+      <div className="mb-6 space-y-1.5">
+        <div className="flex justify-between text-xs opacity-75">
+          <span>Tiến độ làm bài</span>
+          <span>{progressPercent}%</span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-800/60 overflow-hidden">
+          <div
+            className={`h-full bg-gradient-to-r ${accent.gradient} transition-all duration-300`}
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+        <p className="text-[11px] opacity-60">
+          Phím tắt: <kbd className="px-1.5 py-0.5 rounded bg-slate-800">1</kbd>–<kbd className="px-1.5 py-0.5 rounded bg-slate-800">4</kbd> chọn đáp án • <kbd className="px-1.5 py-0.5 rounded bg-slate-800">Enter</kbd> nộp / câu tiếp theo
+        </p>
+      </div>
+
       <div className="mb-6 space-y-4">
         <p className="text-base font-semibold leading-relaxed">{currentQuestion.question}</p>
 
-        {/* Nút nghe đọc tiếng Trung bằng giọng máy */}
-        {!currentQuestion.audioUrl && textForSpeech && (
+        {/* Nút nghe đọc tiếng Trung bằng giọng máy (không áp dụng cho dạng phát âm) */}
+        {!currentQuestion.audioUrl && currentQuestion.type !== 'speaking' && textForSpeech && (
           <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${themeStyles.cardInner}`}>
             <div className="text-xs">
               <p className="font-semibold">Nghe đọc tiếng Trung</p>
@@ -335,6 +424,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
         <div className="text-center py-6 space-y-4 mb-6">
           <div className={`p-6 rounded-2xl border ${themeStyles.cardInner} flex flex-col items-center justify-center`}>
             <button
+              type="button"
               onClick={handleStartListening}
               disabled={isAnswered || isListening}
               className={`w-20 h-20 rounded-full flex items-center justify-center text-white shadow-lg transition transform active:scale-95 ${
@@ -356,11 +446,47 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
       ) : currentQuestion.type === 'fill_in_the_blank' ? (
         <div className="space-y-4 mb-6">
           <div className={`p-4 rounded-xl border ${themeStyles.cardInner}`}>
-            <p className="text-xs font-semibold mb-2 opacity-80">Nhập đáp án của bạn (Chữ Hán hoặc Pinyin):</p>
+            {!isAnswered && (
+              <div className="mb-3">
+                <div className="flex items-center justify-between mb-1.5">
+                  <p className="text-xs font-semibold opacity-85">
+                    Chèn chữ cái có thanh điệu vào vị trí con trỏ:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTextAnswer('');
+                      fillInputRef.current?.focus();
+                    }}
+                    className="text-[11px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 transition"
+                  >
+                    Xóa ô nhập
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PINYIN_TONES.map((toneChar) => (
+                    <button
+                      key={toneChar}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleInsertToneChar(toneChar)}
+                      className="w-8 h-8 rounded-lg text-sm font-bold bg-slate-800/70 hover:bg-slate-700 border border-slate-700/60 transition active:scale-95"
+                    >
+                      {toneChar}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs font-semibold mb-2 opacity-80">
+              Nhập đáp án của bạn (Chữ Hán hoặc Pinyin):
+            </p>
             <div className="flex gap-2">
               <input
+                ref={fillInputRef}
                 type="text"
-                placeholder="Ví dụ: 是 hoặc shi"
+                placeholder="Ví dụ: nǐ hǎo hoặc 是"
                 value={textAnswer}
                 onChange={(e) => setTextAnswer(e.target.value)}
                 disabled={isAnswered}
@@ -368,6 +494,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
               />
               {!isAnswered && (
                 <button
+                  type="button"
                   onClick={handleTextSubmit}
                   className={`py-3 px-6 ${accent.bg} text-white font-bold rounded-xl shadow transition whitespace-nowrap`}
                 >
@@ -402,6 +529,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
             return (
               <button
                 key={idx}
+                type="button"
                 onClick={() => handleSelectOption(opt)}
                 disabled={isAnswered && (currentQuestion.type !== 'multiple_select')}
                 className={`w-full p-4 rounded-xl border text-left font-medium transition flex items-center justify-between ${buttonStyle}`}
@@ -416,6 +544,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
 
       {currentQuestion.type === 'multiple_select' && !isAnswered && (
         <button
+          type="button"
           onClick={() => checkAndSubmitAnswer(selectedAnswers)}
           disabled={selectedAnswers.length === 0}
           className={`w-full py-3 ${accent.bg} text-white font-bold rounded-xl shadow-lg mb-6 transition disabled:opacity-50`}
@@ -440,6 +569,7 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
 
       {isAnswered && (
         <button
+          type="button"
           onClick={handleNextQuestion}
           className={`w-full py-3.5 bg-gradient-to-r ${accent.gradient} text-white font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition transform active:scale-95`}
         >
