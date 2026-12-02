@@ -46,8 +46,11 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
   // State cho câu hỏi điền vào chỗ trống (Fill in the blank)
   const [textAnswer, setTextAnswer] = useState('');
 
+  // State cho nút nghe đọc tiếng Trung (Text-to-Speech)
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
   const currentQuestion = quiz.questions[currentIndex];
-  const questionTime = currentQuestion.timeLimit || 30; 
+  const questionTime = currentQuestion.timeLimit || 30;
   const [timeLeft, setTimeLeft] = useState(questionTime);
 
   useEffect(() => {
@@ -57,7 +60,20 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     setAnswerStatus(null);
     setSpokenText('');
     setTextAnswer('');
+    setIsSpeaking(false);
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
   }, [currentIndex, quiz]);
+
+  useEffect(() => {
+    return () => {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (isAnswered) return;
@@ -70,6 +86,28 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     }, 1000);
     return () => clearInterval(timer);
   }, [timeLeft, isAnswered]);
+
+  const handleSpeakChinese = (rawText) => {
+    if (!('speechSynthesis' in window)) {
+      alert("Trình duyệt này chưa hỗ trợ đọc văn bản. Hãy dùng Google Chrome hoặc Edge.");
+      return;
+    }
+
+    const textToRead = String(rawText || '').trim();
+    if (!textToRead) return;
+
+    window.speechSynthesis.cancel();
+
+    const utterance = new SpeechSynthesisUtterance(textToRead);
+    utterance.lang = 'zh-CN';
+    utterance.rate = 0.9;
+
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+
+    window.speechSynthesis.speak(utterance);
+  };
 
   const handleTimeOut = () => {
     if (isAnswered) return;
@@ -93,6 +131,11 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     if (!SpeechRecognition) {
       alert("Trình duyệt của bạn không hỗ trợ tính năng nhận diện giọng nói! Vui lòng dùng Google Chrome.");
       return;
+    }
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
     }
 
     const recognition = new SpeechRecognition();
@@ -227,6 +270,8 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
     return Array.isArray(rawCorrect) && rawCorrect.map(s => String(s).trim().toLowerCase()).includes(String(opt).trim().toLowerCase());
   };
 
+  const textForSpeech = currentQuestion.ttsText || currentQuestion.question;
+
   return (
     <div className={`max-w-2xl mx-auto p-8 rounded-2xl ${themeStyles.card} border shadow-2xl transition-all duration-300`}>
       <div className="flex justify-between items-center mb-6 pb-4 border-b border-slate-700/30">
@@ -245,7 +290,27 @@ export default function StudentQuiz({ quiz, user, onFinish }) {
 
       <div className="mb-6 space-y-4">
         <p className="text-base font-semibold leading-relaxed">{currentQuestion.question}</p>
-        
+
+        {/* Nút nghe đọc tiếng Trung bằng giọng máy */}
+        {!currentQuestion.audioUrl && textForSpeech && (
+          <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${themeStyles.cardInner}`}>
+            <div className="text-xs">
+              <p className="font-semibold">Nghe đọc tiếng Trung</p>
+              <p className="opacity-75">Đọc trực tiếp trên trình duyệt, không cần link file âm thanh</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSpeakChinese(textForSpeech)}
+              className={`py-2 px-3.5 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shadow transition whitespace-nowrap ${
+                isSpeaking ? 'bg-amber-500' : `${accent.bg} ${accent.hover}`
+              }`}
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>{isSpeaking ? 'Đang đọc...' : 'Nghe đọc'}</span>
+            </button>
+          </div>
+        )}
+
         {currentQuestion.audioUrl && (
           <div className={`p-4 rounded-xl border flex items-center gap-3 ${themeStyles.cardInner}`}>
             <Volume2 className={`w-6 h-6 ${accent.text} animate-bounce`} />

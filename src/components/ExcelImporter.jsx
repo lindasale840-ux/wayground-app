@@ -9,18 +9,18 @@ export default function ExcelImporter({ onQuestionsLoaded }) {
   const handleDownloadTemplate = () => {
     const templateData = [
       {
-        "CauHoi": "Nghe đoạn hội thoại sau và chọn đáp án đúng:",
+        "CauHoi": "Nghe câu tiếng Trung và chọn nghĩa đúng:",
         "LuaChonA": "Xin chào",
         "LuaChonB": "Tạm biệt",
         "LuaChonC": "Cảm ơn",
         "LuaChonD": "Xin lỗi",
         "DapAnDung": "Xin chào",
-        "GiaiThich": "Nǐ hǎo nghĩa là xin chào.",
+        "GiaiThich": "你好 (nǐ hǎo) nghĩa là xin chào.",
         "ThoiGianGiay": 30,
         "LoaiCauHoi": "Trắc nghiệm",
         "DiemSo": 1,
         "LinkAnh": "",
-        "LinkAudio": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"
+        "NoiDungDoc": "你好"
       },
       {
         "CauHoi": "Hãy đọc phát âm chính xác từ sau: 你好 (Nǐ hǎo)",
@@ -34,7 +34,7 @@ export default function ExcelImporter({ onQuestionsLoaded }) {
         "LoaiCauHoi": "Phát âm",
         "DiemSo": 2,
         "LinkAnh": "",
-        "LinkAudio": ""
+        "NoiDungDoc": "你好"
       },
       {
         "CauHoi": "Hoàn thành câu sau: 我 ___ 中国人 (Wǒ ___ zhōngguó rén)",
@@ -48,7 +48,7 @@ export default function ExcelImporter({ onQuestionsLoaded }) {
         "LoaiCauHoi": "Điền từ",
         "DiemSo": 1,
         "LinkAnh": "",
-        "LinkAudio": ""
+        "NoiDungDoc": "我是中国人"
       }
     ];
 
@@ -100,7 +100,7 @@ export default function ExcelImporter({ onQuestionsLoaded }) {
             type: questionType,
             points: Number(row.DiemSo) || 1,
             imageUrl: row.LinkAnh || "",
-            audioUrl: row.LinkAudio || ""
+            ttsText: row.NoiDungDoc || row.ttsText || ""
           };
         });
 
