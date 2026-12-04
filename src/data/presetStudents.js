@@ -2,9 +2,13 @@ export const PRESET_CLASSES = [
   {
     "id": "class_1796235863596",
     "name": "KID9"
+  },
+  {
+    "id": "class_1796383593458",
+    "name": "test"
   }
 ];
- 
+
 export const PRESET_STUDENTS = [
   {
     "id": "stu_1796235915409_0_vapv",
@@ -37,5 +41,13 @@ export const PRESET_STUDENTS = [
     "password": "maithehuy123",
     "classId": "class_1796235863596",
     "createdAt": "3/12/2026"
+  },
+  {
+    "id": "stu_1796383600863_0_elb2",
+    "name": "test",
+    "email": "test@gmail.com",
+    "password": "test123",
+    "classId": "class_1796383593458",
+    "createdAt": "4/12/2026"
   }
 ];
