@@ -1,5 +1,5 @@
-import React from 'react';
-import { UserCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import { UserCheck, Eye, EyeOff } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 
 export default function AuthCard({
@@ -12,6 +12,7 @@ export default function AuthCard({
   onLogin
 }) {
   const { themeStyles, accent } = useTheme();
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -55,13 +56,24 @@ export default function AuthCard({
           <label className="block text-xs font-semibold mb-1 opacity-80">
             Mật khẩu (học sinh nhập mật khẩu được cấp)
           </label>
-          <input
-            type="password"
-            placeholder="Ví dụ: nguyenvanan123"
-            value={passwordInput}
-            onChange={(e) => setPasswordInput(e.target.value)}
-            className={`w-full p-3 rounded-xl border focus:outline-none ${themeStyles.input}`}
-          />
+          <div className="relative">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              placeholder="Ví dụ: nguyenvanan123"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              className={`w-full p-3 pr-11 rounded-xl border focus:outline-none ${themeStyles.input}`}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+              title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg opacity-70 hover:opacity-100 transition"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         <button
